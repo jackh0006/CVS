@@ -1,0 +1,8 @@
+name = "__EDGE_NAME__"
+main = "src/index.js"
+compatibility_date = "2026-03-01"
+workers_dev = true
+
+kv_namespaces = [
+  { binding = "CV_KV", id = "__KV_ID__" }
+]

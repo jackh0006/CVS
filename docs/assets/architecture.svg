@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="560" viewBox="0 0 1200 560" role="img" aria-labelledby="title desc">
+  <title id="title">CV architecture</title>
+  <desc id="desc">Clients connect over TLS 1.3 and WebSocket to Cloudflare, then to the cv-edge Worker, which relays TCP to a destination. A hidden panel publishes configuration to KV for the edge.</desc>
+  <rect width="1200" height="560" fill="#f6f8fc"/>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#6b7a90"/>
+    </marker>
+    <marker id="arrowBlue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#2563eb"/>
+    </marker>
+    <style>
+      .box { fill: #ffffff; stroke: #d7e0ee; stroke-width: 1.5; }
+      .box-accent { fill: #ffffff; stroke: #6ea8fe; stroke-width: 1.8; }
+      .label { font: 600 15px ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; fill: #111826; }
+      .small { font: 13px ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; fill: #536174; }
+      .tiny { font: 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #6b7a90; }
+      .kicker { font: 700 11px ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; fill: #2563eb; letter-spacing: .14em; }
+      .line { stroke: #6b7a90; stroke-width: 1.6; fill: none; marker-end: url(#arrow); }
+      .line-blue { stroke: #2563eb; stroke-width: 1.6; fill: none; marker-end: url(#arrowBlue); stroke-dasharray: 5 5; }
+      .pill { fill: #eef4ff; stroke: #cfe0ff; }
+      .pill-text { font: 600 11.5px ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; fill: #1d4ed8; }
+    </style>
+  </defs>
+
+  <text x="48" y="48" class="kicker">CV / CLOUD VEIL</text>
+  <text x="48" y="72" class="label" style="font-size:22px">Private VLESS over Cloudflare Workers</text>
+
+  <!-- Clients -->
+  <rect x="40" y="108" width="210" height="232" rx="14" class="box"/>
+  <text x="62" y="140" class="label">Clients</text>
+  <text x="62" y="170" class="small">V2rayNG · v2rayN</text>
+  <text x="62" y="192" class="small">sing-box · Clash Meta</text>
+  <text x="62" y="214" class="small">Xray · Streisand</text>
+  <rect x="62" y="240" width="166" height="28" rx="14" class="pill"/>
+  <text x="78" y="259" class="pill-text">vless:// + subscription</text>
+  <text x="62" y="300" class="tiny">TLS 1.3 · uTLS chrome</text>
+  <text x="62" y="320" class="tiny">DoH / ECH optional</text>
+
+  <!-- Cloudflare -->
+  <rect x="330" y="108" width="250" height="232" rx="14" class="box-accent"/>
+  <text x="352" y="140" class="label">Cloudflare edge</text>
+  <text x="352" y="170" class="small">Anycast PoP · TLS 1.3</text>
+  <text x="352" y="192" class="small">WebSocket upgrade</text>
+  <text x="352" y="214" class="small">ECH (custom domain)</text>
+  <rect x="352" y="240" width="206" height="28" rx="14" class="pill"/>
+  <text x="368" y="259" class="pill-text">shared anonymity set</text>
+  <text x="352" y="300" class="tiny">443 · 8443 · 2053</text>
+  <text x="352" y="320" class="tiny">CF sees metadata only</text>
+
+  <!-- Worker -->
+  <rect x="660" y="108" width="250" height="232" rx="14" class="box"/>
+  <text x="682" y="140" class="label">cv-edge Worker</text>
+  <text x="682" y="170" class="small">VLESS header parser</text>
+  <text x="682" y="192" class="small">UUID + secret path auth</text>
+  <text x="682" y="214" class="small">port / SSRF / CF policy</text>
+  <text x="682" y="236" class="small">connect() raw TCP relay</text>
+  <rect x="682" y="252" width="206" height="28" rx="14" class="pill"/>
+  <text x="698" y="271" class="pill-text">early data · backpressure</text>
+  <text x="682" y="310" class="tiny">no destination logs</text>
+  <text x="682" y="330" class="tiny">cover site + /sub/&lt;token&gt;</text>
+
+  <!-- Destination -->
+  <rect x="990" y="108" width="170" height="232" rx="14" class="box"/>
+  <text x="1012" y="140" class="label">Destination</text>
+  <text x="1012" y="170" class="small">TCP</text>
+  <text x="1012" y="192" class="small">HTTP / HTTPS</text>
+  <text x="1012" y="214" class="small">SSH / databases</text>
+  <text x="1012" y="252" class="tiny">inner TLS stays</text>
+  <text x="1012" y="272" class="tiny">end-to-end</text>
+
+  <!-- Arrows top -->
+  <line x1="250" y1="224" x2="322" y2="224" class="line"/>
+  <line x1="580" y1="224" x2="652" y2="224" class="line"/>
+  <line x1="910" y1="224" x2="982" y2="224" class="line"/>
+
+  <!-- Panel + KV -->
+  <rect x="330" y="404" width="300" height="104" rx="14" class="box"/>
+  <text x="352" y="434" class="label">cv-panel</text>
+  <text x="352" y="458" class="small">hidden path · password · HMAC session</text>
+  <text x="352" y="480" class="tiny">nodes · users · ECH · cover · publish</text>
+
+  <rect x="700" y="404" width="210" height="104" rx="14" class="box"/>
+  <path d="M 718 428 a 13 10 0 0 0 26 0 a 13 10 0 0 0 -26 0 M 718 428 v 52 a 13 10 0 0 0 26 0 v -52" fill="none" stroke="#2563eb" stroke-width="1.6"/>
+  <text x="758" y="438" class="label">KV</text>
+  <text x="758" y="460" class="small">panel:state</text>
+  <text x="758" y="480" class="tiny">edge:config (30 s cache)</text>
+
+  <line x1="630" y1="452" x2="692" y2="452" class="line-blue"/>
+  <path d="M 805 404 V 348 H 785" fill="none" stroke="#2563eb" stroke-width="1.6" stroke-dasharray="5 5" marker-end="url(#arrowBlue)"/>
+  <text x="815" y="382" class="tiny">publish → KV → edge</text>
+
+  <text x="48" y="540" class="tiny">TLS 1.3 client↔edge · VLESS/TCP relay · no UDP · Cloudflare sees metadata, not inner TLS</text>
+</svg>

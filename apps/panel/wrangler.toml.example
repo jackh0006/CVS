@@ -1,0 +1,17 @@
+name = "__PANEL_NAME__"
+main = "src/index.js"
+compatibility_date = "2026-03-01"
+workers_dev = true
+
+kv_namespaces = [
+  { binding = "CV_KV", id = "__KV_ID__" }
+]
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = true
+
+[vars]
+PANEL_PATH = "__PANEL_PATH__"
+EDGE_HOST = "__EDGE_HOST__"

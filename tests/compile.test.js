@@ -1,0 +1,153 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  defaultNode,
+  defaultState,
+  normalizeState,
+  validateState
+} from '../packages/shared/src/schema.js';
+import {
+  buildEdgeConfig,
+  buildNodeArtifacts,
+  buildSubscriptions,
+  buildVlessLink,
+  pathWithEarlyData,
+  subscriptionBody
+} from '../packages/shared/src/compile.js';
+
+const ENV = { EDGE_HOST: 'edge-abc.user.workers.dev' };
+
+function stateWithNode(node, extra = {}) {
+  const state = normalizeState(defaultState(ENV), ENV);
+  state.nodes.push(node);
+  return { ...state, ...extra };
+}
+
+test('builds a standard V2rayNG VLESS link', () => {
+  const state = normalizeState(defaultState(ENV), ENV);
+  const node = defaultNode(state.settings);
+  node.name = 'EU stealth';
+  const uuid = node.auth.uuids[0];
+  const link = buildVlessLink(node, uuid, state);
+
+  assert.match(link, /^vless:\/\//);
+  assert.match(link, /@edge-abc\.user\.workers\.dev:443\?/);
+  assert.match(link, /encryption=none/);
+  assert.match(link, /security=tls/);
+  assert.match(link, /type=ws/);
+  assert.match(link, /sni=edge-abc\.user\.workers\.dev/);
+  assert.match(link, /host=edge-abc\.user\.workers\.dev/);
+  assert.match(link, /path=%2Fapi%2Flive%3Fed%3D2048/);
+  assert.match(link, /fp=chrome/);
+  assert.match(link, /alpn=h2%2Chttp%2F1\.1/);
+  assert.match(link, /#EU%20stealth$/);
+});
+
+test('brackets IPv6 addresses and emits ECH', () => {
+  const state = normalizeState(defaultState(ENV), ENV);
+  const node = defaultNode(state.settings, {
+    address: { mode: 'ip', value: '2001:db8::1', port: 443 },
+    security: {
+      tls: true,
+      ech: true,
+      echConfig: 'AEn+DQBFKwAgACAB',
+      sni: 'cdn.example.com',
+      host: 'cdn.example.com',
+      alpn: ['h2', 'http/1.1'],
+      fingerprint: 'chrome',
+      fragment: false
+    }
+  });
+  const link = buildVlessLink(node, node.auth.uuids[0], state);
+  assert.match(link, /@\[2001:db8::1\]:443/);
+  assert.match(link, /ech=AEn%2BDQBFKwAgACAB/);
+});
+
+test('emits Clash, sing-box, and Xray artifacts', () => {
+  const state = normalizeState(defaultState(ENV), ENV);
+  const node = defaultNode(state.settings);
+  const artifacts = buildNodeArtifacts(node, state);
+
+  assert.match(artifacts.clash, /type: vless/);
+  assert.match(artifacts.clash, /network: ws/);
+  assert.match(artifacts.clash, /ws-opts:/);
+  assert.match(artifacts.clash, /Host: "edge-abc\.user\.workers\.dev"/);
+  assert.match(artifacts.clash, /max-early-data: 2048/);
+
+  const singbox = JSON.parse(artifacts.singbox);
+  assert.equal(singbox.type, 'vless');
+  assert.equal(singbox.tls.enabled, true);
+  assert.equal(singbox.tls.utls.fingerprint, 'chrome');
+  assert.equal(singbox.transport.type, 'ws');
+  assert.equal(singbox.transport.max_early_data, 2048);
+
+  const xray = JSON.parse(artifacts.xray);
+  assert.equal(xray.protocol, 'vless');
+  assert.equal(xray.streamSettings.network, 'ws');
+  assert.equal(xray.streamSettings.security, 'tls');
+  assert.equal(xray.streamSettings.wsSettings.headers.Host, 'edge-abc.user.workers.dev');
+});
+
+test('early data is appended without breaking the route path', () => {
+  const state = normalizeState(defaultState(ENV), ENV);
+  const node = defaultNode(state.settings);
+  assert.equal(pathWithEarlyData(node), '/api/live?ed=2048');
+  node.transport.path = '/custom?x=1';
+  assert.equal(pathWithEarlyData(node), '/custom?x=1&ed=2048');
+});
+
+test('builds a published edge config and subscriptions', () => {
+  const state = normalizeState(defaultState(ENV), ENV);
+  const node = defaultNode(state.settings);
+  node.name = 'Node one';
+  state.nodes.push(node);
+  state.users.push({
+    id: 'usr_test',
+    name: 'Alice',
+    token: 'abcdefghijklmnopqrstuvwx',
+    enabled: true,
+    nodeIds: [node.id],
+    expiresAt: '',
+    createdAt: new Date().toISOString()
+  });
+
+  const config = buildEdgeConfig(state);
+  assert.ok(config.routes['/api/live']);
+  assert.equal(config.routes['/api/live'].uuids[0], node.auth.uuids[0]);
+  assert.ok(config.subs.abcdefghijklmnopqrstuvwx);
+
+  const sub = buildSubscriptions(state).abcdefghijklmnopqrstuvwx;
+  const body = subscriptionBody(sub, '');
+  assert.equal(body.type, 'text/plain; charset=utf-8');
+  const decoded = Buffer.from(body.body.trim(), 'base64').toString('utf8');
+  assert.match(decoded, /^vless:\/\//);
+});
+
+test('validation catches unsafe or impossible combinations', () => {
+  const state = normalizeState(defaultState(ENV), ENV);
+
+  const echOnWorkersDev = defaultNode(state.settings, {
+    security: {
+      tls: true, ech: true, echConfig: '', sni: '', host: '',
+      alpn: ['h2', 'http/1.1'], fingerprint: 'chrome', fragment: false
+    }
+  });
+  let result = validateState({ ...state, nodes: [echOnWorkersDev] }, ENV);
+  assert.equal(result.ok, false);
+  assert.ok(result.errors.some((e) => /ECH requires a custom domain/.test(e.message)));
+
+  const port80 = defaultNode(state.settings, { address: { mode: 'workersdev', value: '', port: 80 } });
+  result = validateState({ ...state, nodes: [port80] }, ENV);
+  assert.equal(result.ok, false);
+  assert.ok(result.errors.some((e) => /plain-HTTP/.test(e.message)));
+
+  const a = defaultNode(state.settings, { name: 'A' });
+  const b = defaultNode(state.settings, { name: 'B' });
+  result = validateState({ ...state, nodes: [a, b] }, ENV);
+  assert.equal(result.ok, false);
+  assert.ok(result.errors.some((e) => /already used/.test(e.message)));
+
+  const valid = defaultNode(state.settings);
+  result = validateState({ ...state, nodes: [valid] }, ENV);
+  assert.equal(result.ok, true, JSON.stringify(result.errors));
+});

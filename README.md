@@ -1,0 +1,338 @@
+# CV
+
+[![CI](https://github.com/jackh0006/CV/actions/workflows/ci.yml/badge.svg)](https://github.com/jackh0006/CV/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-6ea8fe.svg)](LICENSE)
+[![Node 20+](https://img.shields.io/badge/node-20%2B-34d399.svg)](https://nodejs.org/)
+[![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers-f59e0b.svg)](https://workers.cloudflare.com/)
+
+**CV (Cloud Veil)** is a private **VLESS-over-Cloudflare-Workers** relay with a hidden control panel and a one-command installer. No VPS, no database server, no build step for the panel.
+
+<p align="center">
+  <img src="docs/assets/architecture.svg" alt="CV architecture: clients → Cloudflare edge → cv-edge Worker → destination; panel controls KV" width="100%">
+</p>
+
+The panel is the **control plane**. The edge Worker is the **data plane**. They share one KV namespace, so publishing a node does not redeploy the edge.
+
+---
+
+## Taste it in 60 seconds
+
+```bash
+git clone https://github.com/jackh0006/CV.git
+cd CV
+bash install.sh
+```
+
+The installer creates the KV namespace, deploys both Workers, sets the panel password, and prints your **panel link**:
+
+```
+Panel
+  https://cv-panel-8f3a1c.<your-subdomain>.workers.dev/c-4d9e2a7b1c8f6305/
+
+Password
+  <generated>
+
+Edge host
+  cv-edge-2b7c9d.<your-subdomain>.workers.dev
+```
+
+Then:
+
+1. Open the panel link and sign in.
+2. **Nodes → New node** → keep `workers.dev / edge host`, port `443`, TLS on.
+3. **Users → New user** → copy the V2rayNG subscription URL.
+4. **Publish**.
+5. In V2rayNG: **Subscription settings → + → paste → Update**.
+
+That is the whole loop. Add a domain + ECH later for stealth.
+
+---
+
+## What you get
+
+- **VLESS + WebSocket + TLS** links that import directly into V2rayNG.
+- **Subscriptions** in four formats: base64 VLESS list, Clash Meta YAML, sing-box JSON, Xray JSON.
+- **Panel** for nodes, users, domains, clean-IP pools, upstream relays, cover site, audit log, backups.
+- **ECH** support for custom domains (Cloudflare enables ECH by default on Free zones).
+- **Stealth options**: custom domain, ECH, uTLS fingerprint, early data, Fragment hint, IPv4/IPv6 addresses, alternative ports, cover website, secret panel path.
+- **Policy controls**: block ports, destination-port allowlists, private/Cloudflare IP guards, optional SOCKS5 / HTTP CONNECT / raw upstream.
+- **One-command installer** that creates the KV namespace, deploys both Workers, sets secrets, and prints the panel URL.
+
+---
+
+## Honest limitations
+
+These are properties of Cloudflare Workers, not bugs:
+
+| Limitation | Consequence |
+|---|---|
+| **TCP only** | No UDP, QUIC, WireGuard, Hysteria, TUIC, Telegram calls, or game traffic. |
+| **Cloudflare terminates TLS** | Cloudflare can see the VLESS header (destination, UUID, path), timing, and volume. HTTPS content is still end-to-end encrypted to the destination. ECH hides your domain from the ISP, not from Cloudflare. |
+| **Outbound to Cloudflare IPs is blocked** | Sites hosted behind Cloudflare fail unless you configure an **upstream relay** (SOCKS5/HTTP/raw). A public relay sees your plaintext. |
+| **100k requests/day (Free)** | One WebSocket connection = one request. Realistically 2–3 users. Every reconnect counts. |
+| **10 ms CPU/invocation (Free)** | Sustained high throughput can hit Error 1102. Workers Paid ($5/mo) gives far more headroom. |
+| **No mux** | The edge does not implement Xray's smux. Generated configs disable mux. |
+| **`workers.dev` cannot use ECH** | ECH requires a zone on Cloudflare. Add a custom domain for the strongest stealth. |
+| **Long-lived TLS is visible** | A persistent, high-volume TLS session to a CDN is statistically unusual. ECH hides the name, not the shape. |
+| **Terms of service** | Workers are intended for applications, not arbitrary proxying. Accounts can be suspended. Use a separate account, keep volume low, never resell. |
+
+---
+
+## Requirements
+
+- **Node.js 20+** (the installer pins Wrangler 4.70.0, the newest line that supports Node 20).
+- A **Cloudflare account**.
+- `npx` (comes with Node).
+- Optional: a **domain on Cloudflare** for ECH and a credible SNI.
+
+No `npm install` is required. Wrangler is fetched with `npx`.
+
+---
+
+## Installer options
+
+Already cloned? The installer is idempotent. On Windows use `install.cmd` or `install.ps1`, or run the Node script directly:
+
+```bash
+node scripts/install.mjs
+```
+
+Windows also has `install.cmd` and `install.ps1`. The installer pins **Wrangler 4.70.0** because it still supports Node 20. On Node 22+, you can use a newer release:
+
+```bash
+CV_WRANGLER_VERSION=latest node scripts/install.mjs
+```
+
+The installer:
+
+1. Checks Node, Wrangler, and Cloudflare authentication.
+2. Reuses or creates the **CV_KV** namespace.
+3. Deploys the edge Worker.
+4. Deploys the panel Worker with a **random name and secret path**.
+5. Sets `PANEL_PASSWORD` and `SESSION_SECRET`.
+6. Prints the **panel URL**, password, and edge host.
+
+Example output:
+
+```
+Installation complete.
+
+Panel
+  https://cv-panel-1a2b3c.username.workers.dev/c-9f8e7d6c5b4a3210/
+
+Password
+  Xk7Qm2Np9Rt4Vw8Y
+
+Edge host
+  cv-edge-9c8b7a.username.workers.dev
+```
+
+If Cloudflare is not logged in, the installer opens `wrangler login`. For automation, set `CLOUDFLARE_API_TOKEN` with **Workers Scripts:Edit**, **Workers KV Storage:Edit**, and **Account Settings:Read** permissions.
+
+Useful flags:
+
+```bash
+node scripts/install.mjs --dry-run
+node scripts/install.mjs --password 'a-long-password' --save-secrets
+node scripts/install.mjs --kv-id <existing-id>
+node scripts/install.mjs --panel-path /c-mysecret
+```
+
+Re-running the installer reuses the KV namespace, Worker names, and panel path; it **resets the panel password**.
+
+---
+
+## First run in the panel
+
+1. Open the printed panel URL and sign in.
+2. **Settings → Edge host** should already be filled. If not, paste the edge hostname (without `https://`).
+3. **Nodes → New node**
+   - Address mode: `workers.dev / edge host` for the quickest start.
+   - Path: a private route such as `/api/live` (not `/`, `/sub/`, or `/_cv`).
+   - Port: `443`.
+   - TLS: on. ECH: off until you add a custom domain.
+   - UUID: keep the generated one.
+   - Click **Preview clients** to inspect the exact `vless://`, Clash, sing-box, and Xray outputs.
+   - Save.
+4. **Users → New user**
+   - Save, then copy the **V2rayNG / v2rayN (base64)** subscription URL.
+5. **Publish** (top-right). The edge picks up the config within ~30 seconds.
+6. In **V2rayNG**:
+   - Subscription settings → `+` → paste the URL → Update.
+   - Or import a single `vless://` link from the node preview.
+7. Test. If a site behind Cloudflare fails, add an upstream relay and assign it to the node.
+
+---
+
+## V2rayNG fields (manual import)
+
+If you import a single link, these are the values it encodes:
+
+| Field | Value |
+|---|---|
+| Address | the edge host, or a clean IP |
+| Port | `443` |
+| UUID | your node UUID |
+| Encryption | `none` |
+| Flow | empty |
+| Network | `ws` |
+| Path | your path, with `?ed=2048` |
+| TLS | on |
+| SNI | a hostname Cloudflare serves (never a bare IP) |
+| Host | same as SNI |
+| ALPN | `h2,http/1.1` |
+| Fingerprint | `chrome` |
+| Allow insecure | off |
+
+Example:
+
+```
+vless://UUID@edge-host.workers.dev:443?encryption=none&security=tls&sni=edge-host.workers.dev&fp=chrome&alpn=h2%2Chttp%2F1.1&type=ws&host=edge-host.workers.dev&path=%2Fapi%2Flive%3Fed%3D2048#Node
+```
+
+When the address is an IP, **SNI and Host must remain the domain Cloudflare serves**. A bare IP in SNI produces Cloudflare errors 1003/1016/525.
+
+---
+
+## Custom domain + ECH (recommended for stealth)
+
+1. Add your domain as a **zone** in Cloudflare (Free plan is fine).
+2. In the panel: **Addresses → Domains → Add domain** (e.g. `cdn.example.com`).
+3. Click **Fetch ECH**. The panel reads the HTTPS DNS record via DoH and stores the `ech=` value.
+4. Edit the node:
+   - Address mode: **Custom domain on Cloudflare**.
+   - Address value: `cdn.example.com`.
+   - SNI / Host: `cdn.example.com`.
+   - ECH: on.
+5. Publish.
+6. In the client, enable **DoH** (otherwise the DNS lookup leaks the domain). If the client supports ECH, the outer SNI becomes `cloudflare-ech.com`; otherwise it falls back to your domain.
+7. Point the domain at the edge Worker:
+   - Workers & Pages → your edge Worker → Settings → Domains & Routes → Add custom domain.
+   - Or create a DNS record and a Worker route.
+
+Cloudflare enables ECH by default on Free zones. Client support varies; recent Xray/v2rayNG and sing-box releases are the best bet. Always keep a non-ECH fallback node.
+
+---
+
+## Why no VPS?
+
+A Worker can open **outbound TCP** with `connect()` and relay it over a WebSocket. That is enough for VLESS. You are borrowing Cloudflare's anycast network instead of renting a machine.
+
+What you cannot borrow:
+
+- A stable **residential** egress IP (Cloudflare egress is datacenter).
+- **UDP**.
+- **Arbitrary inbound ports**.
+- Access to **Cloudflare-hosted** destinations without an upstream relay.
+
+If you need those, you need a VPS or a different provider. CV is honest about the tradeoff instead of promising "unlimited 4K".
+
+---
+
+## Security model
+
+| Layer | What it sees | Mitigation |
+|---|---|---|
+| ISP / DPI | Cloudflare IP, port, SNI, DNS, TLS fingerprint, traffic shape | ECH, DoH, uTLS `chrome`, port 443, Fragment fallback |
+| Cloudflare | VLESS header (destination, UUID, path), SNI, timing, volume; HTTPS content is inner-TLS ciphertext | ECH does not help here; use HTTPS destinations and accept metadata visibility |
+| Public upstream relay | Plaintext of everything routed through it | Use only a relay you control |
+| Destination | A Cloudflare datacenter IP | Inherent |
+| Panel | Configuration, UUIDs, upstream credentials, audit log | Secret path, password, HMAC session, optional Cloudflare Access |
+
+The panel never logs destinations or payloads. The edge has no logging.
+
+**Practical hardening:**
+
+- Keep the panel on its own hostname; never link it from the cover site.
+- Put **Cloudflare Access** in front of the panel if available.
+- Use a separate Cloudflare account for this project.
+- Rotate node UUIDs and user tokens if a link leaks.
+- Do not share or resell access.
+- Keep traffic volume plausible; a 24/7 saturated CDN tunnel is conspicuous.
+
+---
+
+## Manual deploy (no installer)
+
+```bash
+# 1. Create a KV namespace and copy its id
+npx wrangler@4.70.0 kv namespace create CV_KV
+
+# 2. Create configs from the examples
+cp apps/edge/wrangler.toml.example apps/edge/wrangler.generated.toml
+cp apps/panel/wrangler.toml.example apps/panel/wrangler.generated.toml
+# Replace __KV_ID__, __EDGE_NAME__, __PANEL_NAME__, __PANEL_PATH__, __EDGE_HOST__
+
+# 3. Deploy the edge
+npx wrangler@4.70.0 deploy --config apps/edge/wrangler.generated.toml
+
+# 4. Deploy the panel
+npx wrangler@4.70.0 deploy --config apps/panel/wrangler.generated.toml
+
+# 5. Set secrets
+npx wrangler@4.70.0 secret put PANEL_PASSWORD --config apps/panel/wrangler.generated.toml
+npx wrangler@4.70.0 secret put SESSION_SECRET --config apps/panel/wrangler.generated.toml
+```
+
+Open `https://<panel-worker>.<subdomain>.workers.dev<panel-path>/`.
+
+---
+
+## Project layout
+
+```
+apps/edge/            VLESS relay + subscriptions + cover (zero dependencies)
+apps/panel/           Hono-free API + static SPA (D1 not needed; KV state)
+apps/panel/public/    index.html, app.js, styles.css
+packages/shared/      schema, VLESS parser, client compiler, IP guards
+scripts/install.mjs   the installer
+tests/                parser, compiler, CIDR, validation
+docs/                 threat model, compatibility, runbook
+```
+
+State lives in **one KV key** (`panel:state`) plus the compiled **`edge:config`**. This keeps the installer to a single namespace and avoids D1 migrations. For a private panel with one owner, the eventual consistency of KV is acceptable; the UI is optimistic and reloads on a revision conflict.
+
+---
+
+## Development
+
+```bash
+npm test                         # 18 unit tests, no dependencies
+node --check apps/panel/public/app.js
+npx wrangler@4.70.0 dev --config apps/panel/wrangler.test.toml --local
+```
+
+For local dev, create `apps/panel/.dev.vars`:
+
+```
+PANEL_PASSWORD=replace-with-a-long-password
+SESSION_SECRET=replace-with-64-hex-characters
+```
+
+Then open `http://127.0.0.1:8787/<panel-path>/`.
+
+The panel and edge can share local KV state with `--persist-to /tmp/cv-state`.
+
+---
+
+## Troubleshooting
+
+| Symptom | Cause / fix |
+|---|---|
+| `Error 1102` | CPU limit. Lower throughput, or use Workers Paid. |
+| `Error 1016` / `1003` / `525` | SNI/Host does not match a domain Cloudflare serves. Set SNI to the edge/domain hostname, not the IP. |
+| `proxy request failed` | Destination is on Cloudflare IP ranges. Add an upstream relay or accept the failure. |
+| `101` then immediate close | Wrong UUID, wrong path, UDP command, blocked port, or invalid destination. Check the panel preview and the edge route. |
+| Subscription empty | No enabled nodes, user disabled/expired, or not published. |
+| Panel 404 | Wrong secret path. The path is printed by the installer and stored in `wrangler.generated.toml`. |
+| Panel login 500 | `PANEL_PASSWORD` or `SESSION_SECRET` not set. Re-run the installer or use `wrangler secret put`. |
+| `Network connection lost` in local dev | Known Miniflare/`wrangler dev` socket-close issue; the relay itself works. It does not appear in production. |
+| ECH not negotiated | Custom domain required; client must support ECH; use DoH; some networks block ECH. Keep a fallback node. |
+
+---
+
+## Legal
+
+You are responsible for complying with Cloudflare's terms and your local law. This project is for private, low-volume use. Do not use it for spam, attacks, fraud, or resale. Cloudflare can suspend the account; keep a separate account and a rollback plan.
+
+MIT licensed. See `LICENSE`.

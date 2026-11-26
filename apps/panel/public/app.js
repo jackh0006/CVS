@@ -1,0 +1,1117 @@
+const BASE = location.pathname.replace(/\/index\.html$/, '').replace(/\/+$/, '');
+const root = document.getElementById('app');
+const app = { S: null, META: null, view: 'dashboard', edit: null, dirty: false };
+
+const ICONS = {
+  grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  server: '<rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01"/>',
+  users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a15 15 0 0 1 0 18a15 15 0 0 1 0-18"/>',
+  sliders: '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3"/><path d="M1 14h6M9 8h6M17 16h6"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>',
+  trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/>',
+  edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+  key: '<circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.5 12.5 20 3M16 7l3 3"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-2 2a5 5 0 0 0 7 7l1-1"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>',
+  shield: '<path d="M12 3l7 3v5c0 4.4-2.9 8.3-7 9.5C7.9 19.3 5 15.4 5 11V6l7-3z"/>',
+  zap: '<path d="M13 2 3 14h8l-1 8 10-12h-8l1-8z"/>',
+  refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
+  download: '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>',
+  upload: '<path d="M12 21V9"/><path d="m7 14 5-5 5 5"/><path d="M5 3h14"/>',
+  arrow: '<path d="M5 12h14"/><path d="m13 6 6 6-6 6"/>',
+  eye: '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.5"/>'
+};
+
+function icon(name, size = 17) {
+  return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
+}
+
+function esc(value) {
+  return String(value == null ? '' : value).replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  })[c]);
+}
+
+function rid(prefix) {
+  const bytes = new Uint8Array(6);
+  crypto.getRandomValues(bytes);
+  return `${prefix}_${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+}
+
+function token(bytes = 24) {
+  const buf = new Uint8Array(bytes);
+  crypto.getRandomValues(buf);
+  let binary = '';
+  for (const b of buf) binary += String.fromCharCode(b);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function toast(message, kind = 'ok') {
+  let wrap = document.getElementById('toasts');
+  if (!wrap) {
+    wrap = document.createElement('div');
+    wrap.id = 'toasts';
+    wrap.className = 'toasts';
+    document.body.appendChild(wrap);
+  }
+  const el = document.createElement('div');
+  el.className = `toast ${kind}`;
+  el.textContent = message;
+  wrap.appendChild(el);
+  setTimeout(() => el.remove(), 4200);
+}
+
+function fmt(iso) {
+  if (!iso) return '—';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+async function api(path, options = {}) {
+  const init = {
+    method: options.method || 'GET',
+    credentials: 'same-origin',
+    headers: { ...(options.headers || {}) }
+  };
+  if (options.body !== undefined) {
+    init.headers['content-type'] = 'application/json';
+    init.headers['x-cv-request'] = '1';
+    init.body = JSON.stringify(options.body);
+  } else if (init.method !== 'GET' && init.method !== 'HEAD') {
+    init.headers['x-cv-request'] = '1';
+  }
+  const response = await fetch(BASE + '/api' + path, init);
+  const raw = await response.text();
+  let data = {};
+  try { data = raw ? JSON.parse(raw) : {}; } catch { data = { error: raw }; }
+  if (!response.ok) {
+    const first = data.errors && data.errors[0] ? data.errors[0].message : '';
+    const error = new Error(data.error || first || `Request failed (${response.status})`);
+    error.status = response.status;
+    error.data = data;
+    throw error;
+  }
+  return data;
+}
+
+function blankNode() {
+  const S = app.S;
+  const suffix = token(6).toLowerCase().replace(/[^a-z0-9]/g, '') || 'live';
+  return {
+    id: rid('node'),
+    name: 'New node',
+    enabled: true,
+    protocol: 'vless',
+    address: { mode: 'workersdev', value: '', port: 443 },
+    transport: { type: 'ws', path: `/api/${suffix}`, earlyData: S.settings.defaultEarlyData || 2048 },
+    security: {
+      tls: true,
+      ech: false,
+      echConfig: '',
+      sni: '',
+      host: '',
+      alpn: [...(S.settings.defaultAlpn || ['h2', 'http/1.1'])],
+      fingerprint: S.settings.defaultFingerprint || 'chrome',
+      fragment: false
+    },
+    auth: { uuids: [crypto.randomUUID()] },
+    upstreamId: '',
+    destPorts: [],
+    allowCf: false,
+    notes: ''
+  };
+}
+
+function blankUser() {
+  return {
+    id: rid('usr'),
+    name: 'New user',
+    token: token(24),
+    enabled: true,
+    nodeIds: [],
+    expiresAt: '',
+    createdAt: new Date().toISOString()
+  };
+}
+
+function subUrl(userToken, format) {
+  const host = (app.META && app.META.edgeHost) || 'EDGE_HOST';
+  const query = format ? `?format=${encodeURIComponent(format)}` : '';
+  return `https://${host}/sub/${userToken}${query}`;
+}
+
+function nodeAddress(node) {
+  if (node.address.mode === 'workersdev') return (app.META && app.META.edgeHost) || '(set edge host)';
+  return node.address.value || '—';
+}
+
+function option(value, label, selected) {
+  return `<option value="${esc(value)}"${selected === value ? ' selected' : ''}>${esc(label)}</option>`;
+}
+
+function codeBlock(id, value) {
+  return `<div class="code-block"><pre class="code" id="${id}">${esc(value)}</pre><button type="button" class="btn small copy" data-action="copy-target" data-target="${id}">${icon('copy', 14)} Copy</button></div>`;
+}
+
+function badge(text, kind = '') {
+  return `<span class="badge ${kind}">${esc(text)}</span>`;
+}
+
+function pageTitle() {
+  if (app.view === 'node') return app.edit && app.edit.name ? app.edit.name : 'New node';
+  if (app.view === 'user') return app.edit && app.edit.name ? app.edit.name : 'New user';
+  return ({
+    dashboard: 'Dashboard',
+    nodes: 'Nodes',
+    users: 'Users & subscriptions',
+    addresses: 'Addresses & relays',
+    settings: 'Settings',
+    audit: 'Audit log'
+  })[app.view] || 'Console';
+}
+
+function navItem(view, label, iconName, count) {
+  const active = app.view === view || (view === 'nodes' && app.view === 'node') || (view === 'users' && app.view === 'user');
+  return `<button type="button" class="nav-item${active ? ' active' : ''}" data-nav="${view}">
+    ${icon(iconName)}<span>${esc(label)}</span>${count != null ? `<span class="count">${count}</span>` : ''}
+  </button>`;
+}
+
+function render() {
+  const S = app.S;
+  if (!S) return renderLogin();
+  document.title = `${S.settings.panelTitle || 'CV'} Console`;
+  const published = S.lastPublishedAt;
+  const unpublished = app.dirty || (published && (app.META.publishedRev || 0) < S.rev);
+  const dirtyBadge = unpublished
+    ? badge('Unpublished changes', 'warn')
+    : published
+      ? badge('Published', 'ok')
+      : badge('Not published', 'off');
+
+  root.className = 'app';
+  root.innerHTML = `
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">${icon('shield', 19)}</div>
+        <div><div class="brand-name">${esc(S.settings.panelTitle || 'CV')}</div><div class="brand-sub">Control plane</div></div>
+      </div>
+      <nav class="nav">
+        ${navItem('dashboard', 'Dashboard', 'grid')}
+        ${navItem('nodes', 'Nodes', 'server', S.nodes.length)}
+        ${navItem('users', 'Users', 'users', S.users.length)}
+        ${navItem('addresses', 'Addresses', 'globe', S.domains.length + S.ipPools.length + S.upstreams.length)}
+        ${navItem('settings', 'Settings', 'sliders')}
+        ${navItem('audit', 'Audit log', 'list')}
+      </nav>
+      <div class="sidebar-foot">
+        <span class="dot"></span>${unpublished ? 'Changes not published' : published ? `Published ${esc(fmt(published))}` : 'Not published yet'}
+      </div>
+    </aside>
+    <div class="main">
+      <header class="topbar">
+        <h1>${esc(pageTitle())}</h1>
+        <span class="spacer"></span>
+        ${dirtyBadge}
+        <button type="button" class="btn ghost icon" data-action="theme" title="Toggle theme">${icon('sliders')}</button>
+        <button type="button" class="btn primary" data-action="publish">${icon('zap', 15)} Publish</button>
+        <button type="button" class="btn ghost icon" data-action="logout" title="Sign out">${icon('logout')}</button>
+      </header>
+      <div class="content">${page()}</div>
+    </div>
+    <div id="toasts" class="toasts"></div>`;
+}
+
+function page() {
+  switch (app.view) {
+    case 'dashboard': return renderDashboard();
+    case 'nodes': return renderNodes();
+    case 'node': return renderNodeEditor();
+    case 'users': return renderUsers();
+    case 'user': return renderUserEditor();
+    case 'addresses': return renderAddresses();
+    case 'settings': return renderSettings();
+    case 'audit': return renderAudit();
+    default: return renderDashboard();
+  }
+}
+
+function renderDashboard() {
+  const S = app.S;
+  const enabled = S.nodes.filter((n) => n.enabled).length;
+  const edgeHost = S.settings.edgeHost;
+  const hasDomain = S.domains.length > 0;
+  const steps = [
+    [Boolean(edgeHost), 'Set the edge host in Settings', 'The hostname of your deployed edge Worker.'],
+    [S.nodes.length > 0, 'Create at least one node', 'A path, UUID, and transport for V2rayNG.'],
+    [S.users.length > 0, 'Create a subscription user', 'A private token that V2rayNG can update from.'],
+    [Boolean(S.lastPublishedAt), 'Publish', 'Writes the compiled config to the edge KV.'],
+    [hasDomain, 'Add a custom domain', 'Required for ECH and the best stealth.']
+  ];
+  return `
+    <div class="cards">
+      <div class="stat"><div class="label">${icon('server', 15)} Nodes</div><div class="value">${enabled}<span class="faint" style="font-size:14px"> / ${S.nodes.length}</span></div><div class="hint">enabled / total</div></div>
+      <div class="stat"><div class="label">${icon('users', 15)} Users</div><div class="value">${S.users.filter((u) => u.enabled).length}<span class="faint" style="font-size:14px"> / ${S.users.length}</span></div><div class="hint">active subscriptions</div></div>
+      <div class="stat"><div class="label">${icon('globe', 15)} Addresses</div><div class="value">${S.domains.length + S.ipPools.length + S.upstreams.length}</div><div class="hint">${S.domains.length} domains · ${S.ipPools.length} pools · ${S.upstreams.length} relays</div></div>
+      <div class="stat"><div class="label">${icon('zap', 15)} Published</div><div class="value">${app.META.routeCount || 0}</div><div class="hint">${app.META.subCount || 0} subscriptions</div></div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head"><h2>Deployment</h2><span class="spacer"></span>${badge(S.lastPublishedAt ? 'Live' : 'Not published', S.lastPublishedAt ? 'ok' : 'warn')}</div>
+      <div class="kv"><span class="k">Edge host</span><span class="v mono">${esc(edgeHost || 'not set')}</span></div>
+      <div class="kv"><span class="k">Panel path</span><span class="v mono">${esc(app.META.panelPath)}</span></div>
+      <div class="kv"><span class="k">Last publish</span><span class="v">${esc(fmt(S.lastPublishedAt))}</span></div>
+      <div class="kv"><span class="k">Published routes</span><span class="v">${app.META.routeCount || 0}</span></div>
+      <div class="kv"><span class="k">Subscriptions</span><span class="v">${app.META.subCount || 0}</span></div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head"><h2>Setup checklist</h2></div>
+      <ol class="checklist">
+        ${steps.map(([done, text, hint]) => `<li class="${done ? 'done' : ''}">${done ? '✓ ' : ''}${esc(text)} <span class="faint">— ${esc(hint)}</span></li>`).join('')}
+      </ol>
+    </div>
+
+    <div class="panel warn">
+      <div class="panel-head"><h2>${icon('shield', 16)} Stealth notes</h2></div>
+      <p style="margin:0 0 10px">ECH is the strongest ISP/DPI protection, but it requires a custom domain on Cloudflare. A <span class="mono">workers.dev</span> node cannot use ECH. If your ISP blocks Cloudflare ranges entirely, no client-side setting can fix it.</p>
+      <p style="margin:0">This is a TCP relay: no UDP, no QUIC, no WireGuard. That means no Telegram calls and no game traffic. HTTPS content remains end-to-end encrypted to the destination; Cloudflare still sees metadata and the VLESS header.</p>
+    </div>`;
+}
+
+function renderNodes() {
+  const S = app.S;
+  if (!S.nodes.length) {
+    return `<div class="panel"><div class="empty"><strong>No nodes yet</strong><p>Create a node, generate its VLESS link, and import it into V2rayNG.</p><div class="btn-row" style="justify-content:center"><button class="btn primary" data-action="new-node">${icon('plus', 15)} New node</button></div></div></div>`;
+  }
+  return `
+    <div class="panel tight">
+      <div class="panel-head" style="padding:18px 20px 0"><h2>Nodes</h2><span class="spacer"></span><button class="btn primary" data-action="new-node">${icon('plus', 15)} New node</button></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Name</th><th>Address</th><th>Port</th><th>Path</th><th>Security</th><th>Status</th><th></th></tr></thead>
+          <tbody>
+            ${S.nodes.map((node) => `
+              <tr>
+                <td><strong>${esc(node.name)}</strong><div class="sub">${esc(node.id)}</div></td>
+                <td class="mono">${esc(nodeAddress(node))}</td>
+                <td class="mono">${node.address.port}</td>
+                <td class="mono">${esc(node.transport.path)}</td>
+                <td>${node.security.ech ? badge('ECH', 'ok') : node.security.tls ? badge('TLS', '') : badge('plain', 'warn')}${node.security.fragment ? ' ' + badge('Fragment', '') : ''}</td>
+                <td>${node.enabled ? badge('Enabled', 'ok') : badge('Disabled', 'off')}</td>
+                <td class="right"><div class="btn-row" style="justify-content:flex-end"><button class="btn small" data-action="edit-node" data-id="${esc(node.id)}">${icon('edit', 14)} Edit</button><button class="btn small" data-action="clone-node" data-id="${esc(node.id)}">${icon('copy', 14)}</button><button class="btn small danger" data-action="delete-node" data-id="${esc(node.id)}">${icon('trash', 14)}</button></div></td>
+              </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>`;
+}
+
+function renderNodeEditor() {
+  const n = app.edit;
+  const S = app.S;
+  const upstreams = S.upstreams.map((u) => option(u.id, `${u.name} (${u.type})`, n.upstreamId)).join('');
+  return `
+    <form data-form="node" data-id="${esc(n.id)}">
+      <div class="panel">
+        <div class="panel-head"><h2>Identity</h2><span class="spacer"></span>${n.enabled ? badge('Enabled', 'ok') : badge('Disabled', 'off')}</div>
+        <div class="form-grid">
+          <label class="field"><span>Name</span><input type="text" name="name" value="${esc(n.name)}" required maxlength="64"></label>
+          <label class="check"><input type="checkbox" name="enabled" ${n.enabled ? 'checked' : ''}><span>Enabled</span></label>
+          <label class="field full"><span>Path (the secret WebSocket route)</span><input type="text" name="path" value="${esc(n.transport.path)}" required class="mono" maxlength="96"><span class="help">Must start with /. Reserved: <span class="mono">/</span>, <span class="mono">/sub/</span>, <span class="mono">/_cv</span>. Ignore the query string in clients; early data is appended automatically.</span></label>
+          <label class="field"><span>Early data (bytes)</span><input type="number" name="earlyData" value="${Number(n.transport.earlyData) || 0}" min="0" max="4096"><span class="help">Use 2048 with Xray/v2rayNG. 0 disables the <span class="mono">?ed=</span> hint.</span></label>
+          <label class="field"><span>UUIDs (one per line)</span><textarea name="uuids" id="uuid-box" class="code" required>${esc(n.auth.uuids.join('\n'))}</textarea><button type="button" class="btn small" data-action="gen-uuid" data-target="uuid-box">${icon('refresh', 14)} Add UUID</button></label>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h2>Address & transport</h2></div>
+        <div class="form-grid three">
+          <label class="field"><span>Mode</span><select name="addressMode">
+            ${option('workersdev', 'workers.dev / edge host', n.address.mode)}
+            ${option('domain', 'Custom domain on Cloudflare', n.address.mode)}
+            ${option('ip', 'IP address (clean IP)', n.address.mode)}
+            ${option('cfip', 'Cloudflare IP (needs relay)', n.address.mode)}
+          </select></label>
+          <label class="field"><span>Address value</span><input type="text" name="addressValue" value="${esc(n.address.value)}" class="mono" list="address-suggestions" placeholder="cdn.example.com or 104.16.x.x"><span class="help">Empty in workers.dev mode uses the edge host from Settings. Pick a stored domain or IP from the list.</span></label>
+          <datalist id="address-suggestions">
+            ${[...S.domains.map((d) => d.host), ...S.ipPools.flatMap((p) => p.addresses)].map((a) => `<option value="${esc(a)}">`).join('')}
+          </datalist>
+          <label class="field"><span>Port</span><input type="number" name="port" list="cf-ports" value="${n.address.port}" min="1" max="65535"></label>
+          <datalist id="cf-ports"><option value="443"><option value="8443"><option value="2053"><option value="2083"><option value="2087"><option value="2096"><option value="80"><option value="8080"><option value="8880"><option value="2052"><option value="2082"><option value="2086"><option value="2095"></datalist>
+        </div>
+        <div class="notice" style="margin-top:14px">Use <b>443</b> for stealth and TLS. Non-standard ports are useful fallbacks but are more visible to DPI. When you use an IP, the SNI/Host must still be the domain Cloudflare serves.</div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h2>TLS, ECH & fingerprint</h2></div>
+        <div class="form-grid three">
+          <label class="check"><input type="checkbox" name="tls" ${n.security.tls ? 'checked' : ''}><span>TLS (required for 443)</span></label>
+          <label class="check"><input type="checkbox" name="ech" ${n.security.ech ? 'checked' : ''}><span>ECH (custom domain only)</span></label>
+          <label class="check"><input type="checkbox" name="fragment" ${n.security.fragment ? 'checked' : ''}><span>Fragment (client-side)</span></label>
+          <label class="field"><span>SNI</span><input type="text" name="sni" value="${esc(n.security.sni)}" class="mono" placeholder="cdn.example.com"><span class="help">Must be a hostname Cloudflare serves, never a bare IP.</span></label>
+          <label class="field"><span>Host header</span><input type="text" name="host" value="${esc(n.security.host)}" class="mono" placeholder="same as SNI"><span class="help">Leave empty to use SNI.</span></label>
+          <label class="field"><span>ALPN</span><input type="text" name="alpn" value="${esc((n.security.alpn || []).join(', '))}" class="mono"><span class="help">Use <span class="mono">h2, http/1.1</span>. Include http/1.1 for WebSocket.</span></label>
+          <label class="field"><span>uTLS fingerprint</span><select name="fingerprint">
+            ${['chrome', 'firefox', 'safari', 'edge', 'ios', 'android', 'random'].map((f) => option(f, f, n.security.fingerprint)).join('')}
+          </select></label>
+          <label class="field full"><span>ECH config (base64, optional)</span><textarea name="echConfig" class="code" placeholder="Paste the ech= value from an HTTPS DNS record, or fetch it in Addresses → Domains.">${esc(n.security.echConfig)}</textarea><span class="help">If empty, clients that support ECH resolve it via DNS; use DoH in the client. ECH does nothing on workers.dev.</span></label>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h2>Egress & policy</h2></div>
+        <div class="form-grid three">
+          <label class="field"><span>Upstream relay</span><select name="upstreamId"><option value="">Direct (no relay)</option>${upstreams}</select><span class="help">SOCKS5/HTTP CONNECT fixes Cloudflare-hosted destinations. A public relay sees your plaintext.</span></label>
+          <label class="field"><span>Destination ports (empty = all)</span><input type="text" name="destPorts" value="${esc(n.destPorts.join(', '))}" class="mono" placeholder="443, 80, 8443"></label>
+          <label class="check"><input type="checkbox" name="allowCf" ${n.allowCf ? 'checked' : ''}><span>Try direct even for CF IPs</span></label>
+          <label class="field full"><span>Notes</span><textarea name="notes">${esc(n.notes)}</textarea></label>
+        </div>
+      </div>
+
+      <div id="node-preview"></div>
+      <div class="form-actions">
+        <button type="submit" class="btn primary">Save node</button>
+        <button type="button" class="btn" data-action="preview-node">${icon('eye', 15)} Preview clients</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn danger" data-action="delete-node" data-id="${esc(n.id)}">${icon('trash', 14)} Delete</button>
+        <button type="button" class="btn ghost" data-nav="nodes">Back</button>
+      </div>
+      <div id="form-error" class="form-error"></div>
+    </form>`;
+}
+
+function renderUsers() {
+  const S = app.S;
+  if (!S.users.length) {
+    return `<div class="panel"><div class="empty"><strong>No users yet</strong><p>A user gets a private subscription token. V2rayNG imports the subscription URL and updates itself.</p><div class="btn-row" style="justify-content:center"><button class="btn primary" data-action="new-user">${icon('plus', 15)} New user</button></div></div></div>`;
+  }
+  return `
+    <div class="panel tight">
+      <div class="panel-head" style="padding:18px 20px 0"><h2>Subscriptions</h2><span class="spacer"></span><button class="btn primary" data-action="new-user">${icon('plus', 15)} New user</button></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Name</th><th>Token</th><th>Nodes</th><th>Expires</th><th>Status</th><th></th></tr></thead>
+          <tbody>
+            ${S.users.map((user) => `
+              <tr>
+                <td><strong>${esc(user.name)}</strong><div class="sub">${esc(user.id)}</div></td>
+                <td class="mono">${esc(user.token.slice(0, 10))}…</td>
+                <td>${user.nodeIds.length ? user.nodeIds.length : 'all enabled'}</td>
+                <td>${user.expiresAt ? esc(user.expiresAt.slice(0, 10)) : 'never'}</td>
+                <td>${user.enabled ? badge('Active', 'ok') : badge('Disabled', 'off')}</td>
+                <td class="right"><div class="btn-row" style="justify-content:flex-end">
+                  <button class="btn small" data-action="copy" data-value="${esc(subUrl(user.token))}">${icon('link', 14)} Sub</button>
+                  <button class="btn small" data-action="edit-user" data-id="${esc(user.id)}">${icon('edit', 14)} Edit</button>
+                  <button class="btn small danger" data-action="delete-user" data-id="${esc(user.id)}">${icon('trash', 14)}</button>
+                </div></td>
+              </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>`;
+}
+
+function renderUserEditor() {
+  const u = app.edit;
+  const S = app.S;
+  return `
+    <form data-form="user" data-id="${esc(u.id)}">
+      <div class="panel">
+        <div class="panel-head"><h2>User</h2><span class="spacer"></span>${u.enabled ? badge('Active', 'ok') : badge('Disabled', 'off')}</div>
+        <div class="form-grid">
+          <label class="field"><span>Name</span><input type="text" name="name" value="${esc(u.name)}" required maxlength="64"></label>
+          <label class="check"><input type="checkbox" name="enabled" ${u.enabled ? 'checked' : ''}><span>Enabled</span></label>
+          <label class="field"><span>Expiry</span><input type="date" name="expiresAt" value="${esc(u.expiresAt ? u.expiresAt.slice(0, 10) : '')}"><span class="help">Empty means no expiry.</span></label>
+          <label class="field"><span>Subscription token</span><input type="text" name="token" id="user-token" value="${esc(u.token)}" class="mono" required></label>
+        </div>
+        <div class="form-actions"><button type="button" class="btn small" data-action="rotate-token">${icon('refresh', 14)} Regenerate token</button></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h2>Nodes in this subscription</h2></div>
+        <div class="grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:9px">
+          ${S.nodes.map((node) => `<label class="check"><input type="checkbox" name="nodeIds" value="${esc(node.id)}" ${u.nodeIds.includes(node.id) ? 'checked' : ''}><span>${esc(node.name)}${node.enabled ? '' : ' (disabled)'}</span></label>`).join('') || '<div class="muted">No nodes yet.</div>'}
+        </div>
+        <div class="notice" style="margin-top:12px">If nothing is checked, the user receives every enabled node. That is convenient, but it means a new node is automatically exposed to every user.</div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h2>Subscription links</h2><span class="spacer"></span><span class="faint">${esc(app.META.edgeHost || 'set edge host first')}</span></div>
+        <div class="stack">
+          ${[['vless', 'V2rayNG / v2rayN (base64)'], ['clash', 'Clash Meta / Mihomo'], ['singbox', 'sing-box JSON'], ['xray', 'Xray JSON']].map(([format, label]) => `
+            <div class="kv"><span class="k">${esc(label)}</span><span class="v mono">${esc(subUrl(u.token, format === 'vless' ? '' : format))}</span>
+              <button type="button" class="btn small" data-action="copy" data-value="${esc(subUrl(u.token, format === 'vless' ? '' : format))}">${icon('copy', 14)} Copy</button>
+            </div>`).join('')}
+        </div>
+        <div class="notice" style="margin-top:12px">V2rayNG: <b>Subscription settings → + → paste the base64 URL → Update</b>. The server sends <span class="mono">profile-update-interval</span>, so the client refreshes automatically.</div>
+      </div>
+
+      <div class="form-actions">
+        <button type="submit" class="btn primary">Save user</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn danger" data-action="delete-user" data-id="${esc(u.id)}">${icon('trash', 14)} Delete</button>
+        <button type="button" class="btn ghost" data-nav="users">Back</button>
+      </div>
+      <div id="form-error" class="form-error"></div>
+    </form>`;
+}
+
+function renderAddresses() {
+  const S = app.S;
+  return `
+    <div class="panel">
+      <div class="panel-head"><h2>Domains</h2><span class="spacer"></span><span class="faint">ECH requires a zone on Cloudflare</span></div>
+      <form data-form="domain" class="form-grid three">
+        <label class="field"><span>Hostname</span><input type="text" name="host" placeholder="cdn.example.com" required class="mono"></label>
+        <label class="field"><span>ECH mode</span><select name="ech">${option('auto', 'Auto', 'auto')}${option('on', 'On', 'on')}${option('off', 'Off', 'off')}</select></label>
+        <div class="field"><span>&nbsp;</span><button class="btn" type="submit">${icon('plus', 14)} Add domain</button></div>
+      </form>
+      <div class="notice" style="margin-top:14px">After adding a domain here, also attach it to the edge Worker in Cloudflare: <b>Workers → edge Worker → Settings → Domains &amp; Routes → Add custom domain</b>. Then click Fetch ECH.</div>
+      <div class="table-wrap" style="margin-top:14px">
+        <table><thead><tr><th>Host</th><th>ECH</th><th>Config</th><th></th></tr></thead><tbody>
+          ${S.domains.map((d) => `<tr>
+            <td class="mono">${esc(d.host)}</td>
+            <td>${badge(d.ech)}</td>
+            <td>${d.echConfig ? badge('stored', 'ok') : badge('DNS', 'off')}</td>
+            <td class="right"><div class="btn-row" style="justify-content:flex-end">
+              <button class="btn small" data-action="fetch-ech" data-id="${esc(d.id)}">${icon('refresh', 14)} Fetch ECH</button>
+              <button class="btn small danger" data-action="del-domain" data-id="${esc(d.id)}">${icon('trash', 14)}</button>
+            </div></td>
+          </tr>`).join('') || '<tr><td colspan="4" class="empty">No domains yet. Add the zone that hosts your edge Worker.</td></tr>'}
+        </tbody></table>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head"><h2>IP pools</h2><span class="spacer"></span><span class="faint">Clean IPs for client addresses</span></div>
+      <form data-form="pool" class="form-grid">
+        <label class="field"><span>Name</span><input type="text" name="name" placeholder="EU mobile" required></label>
+        <label class="field"><span>Tag</span><input type="text" name="tag" placeholder="de-mobile"></label>
+        <label class="field full"><span>Addresses (one per line or comma separated)</span><textarea name="addresses" class="code" placeholder="104.16.1.1&#10;2606:4700::1"></textarea></label>
+        <div class="field full"><button class="btn" type="submit">${icon('plus', 14)} Add pool</button></div>
+      </form>
+      <div class="table-wrap" style="margin-top:14px">
+        <table><thead><tr><th>Name</th><th>Tag</th><th>Addresses</th><th></th></tr></thead><tbody>
+          ${S.ipPools.map((p) => `<tr><td><strong>${esc(p.name)}</strong></td><td class="mono">${esc(p.tag || '—')}</td><td class="mono">${p.addresses.slice(0, 3).map(esc).join(', ')}${p.addresses.length > 3 ? ` … +${p.addresses.length - 3}` : ''}</td><td class="right"><button class="btn small danger" data-action="del-pool" data-id="${esc(p.id)}">${icon('trash', 14)}</button></td></tr>`).join('') || '<tr><td colspan="4" class="empty">No pools yet.</td></tr>'}
+        </tbody></table>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head"><h2>Upstream relays</h2><span class="spacer"></span><span class="faint">For Cloudflare-hosted destinations</span></div>
+      <form data-form="upstream" class="form-grid three">
+        <label class="field"><span>Name</span><input type="text" name="name" placeholder="Frankfurt relay" required></label>
+        <label class="field"><span>Type</span><select name="type">${option('socks5', 'SOCKS5', 'socks5')}${option('http', 'HTTP CONNECT', 'http')}${option('raw', 'Raw preface', 'raw')}</select></label>
+        <label class="field"><span>Host</span><input type="text" name="host" placeholder="relay.example.net" required class="mono"></label>
+        <label class="field"><span>Port</span><input type="number" name="port" value="1080" min="1" max="65535"></label>
+        <label class="field"><span>Username</span><input type="text" name="username" autocomplete="off"></label>
+        <label class="field"><span>Password</span><input type="password" name="password" autocomplete="new-password"></label>
+        <div class="field full"><button class="btn" type="submit">${icon('plus', 14)} Add relay</button></div>
+      </form>
+      <div class="table-wrap" style="margin-top:14px">
+        <table><thead><tr><th>Name</th><th>Type</th><th>Endpoint</th><th>Auth</th><th></th></tr></thead><tbody>
+          ${S.upstreams.map((u) => `<tr><td><strong>${esc(u.name)}</strong></td><td>${badge(u.type)}</td><td class="mono">${esc(u.host)}:${u.port}</td><td>${u.username ? 'yes' : '—'}</td><td class="right"><div class="btn-row" style="justify-content:flex-end"><button class="btn small" data-action="test-upstream" data-id="${esc(u.id)}">${icon('zap', 14)} Test</button><button class="btn small danger" data-action="del-upstream" data-id="${esc(u.id)}">${icon('trash', 14)}</button></div></td></tr>`).join('') || '<tr><td colspan="5" class="empty">No relays yet.</td></tr>'}
+        </tbody></table>
+      </div>
+      <div class="notice" style="margin-top:12px"><b>Privacy warning:</b> a public proxy IP sees the plaintext of every connection you route through it. Use only a relay you control, or accept that tradeoff explicitly.</div>
+    </div>`;
+}
+
+function renderSettings() {
+  const S = app.S;
+  const s = S.settings;
+  return `
+    <form data-form="settings">
+      <div class="panel">
+        <div class="panel-head"><h2>Edge</h2></div>
+        <div class="form-grid">
+          <label class="field full"><span>Edge host</span><input type="text" name="edgeHost" value="${esc(s.edgeHost)}" class="mono" placeholder="cv-edge-xxxx.username.workers.dev"><span class="help">The hostname of the deployed edge Worker (no https://). Nodes in workers.dev mode use this automatically. The edge must be deployed before this hostname resolves.</span></label>
+          <label class="field"><span>Panel title</span><input type="text" name="panelTitle" value="${esc(s.panelTitle)}" maxlength="40"></label>
+          <label class="field"><span>Subscription update interval (hours)</span><input type="number" name="subscriptionUpdateHours" value="${s.subscriptionUpdateHours}" min="1" max="168"></label>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h2>Client defaults</h2></div>
+        <div class="form-grid three">
+          <label class="field"><span>uTLS fingerprint</span><select name="defaultFingerprint">${['chrome', 'firefox', 'safari', 'edge', 'ios', 'android', 'random'].map((f) => option(f, f, s.defaultFingerprint)).join('')}</select></label>
+          <label class="field"><span>ALPN</span><input type="text" name="defaultAlpn" value="${esc((s.defaultAlpn || []).join(', '))}" class="mono"></label>
+          <label class="field"><span>Early data</span><input type="number" name="defaultEarlyData" value="${s.defaultEarlyData || 0}" min="0" max="4096"></label>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h2>Policy</h2></div>
+        <div class="form-grid three">
+          <label class="field"><span>Blocked destination ports</span><input type="text" name="blockPorts" value="${esc((s.blockPorts || []).join(', '))}" class="mono"><span class="help">25 is always blocked by Workers.</span></label>
+          <label class="check"><input type="checkbox" name="allowCfDest" ${s.allowCfDest ? 'checked' : ''}><span>Attempt direct to Cloudflare IPs</span></label>
+          <label class="field"><span>Max header bytes</span><input type="number" name="maxHeaderBytes" value="${s.maxHeaderBytes}" min="1024" max="16384"></label>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h2>Cover site</h2><span class="spacer"></span><label class="check"><input type="checkbox" name="coverEnabled" ${s.coverEnabled ? 'checked' : ''}><span>Serve cover HTML</span></label></div>
+        <div class="stack">
+          <label class="field"><span>Cover HTML (served for HTML requests on the edge)</span><textarea name="coverHtml" class="code" style="min-height:220px">${esc(s.coverHtml)}</textarea></label>
+          <label class="field"><span>404 HTML</span><textarea name="notFoundHtml" class="code" style="min-height:110px">${esc(s.notFoundHtml)}</textarea></label>
+        </div>
+      </div>
+
+      <div class="form-actions">
+        <button type="submit" class="btn primary">Save settings</button>
+        <span class="spacer"></span>
+        <a class="btn" href="${BASE}/api/backup">${icon('download', 15)} Download backup</a>
+        <button type="button" class="btn" data-action="restore">${icon('upload', 15)} Restore backup</button>
+        <input type="file" id="restore-file" accept="application/json" hidden>
+      </div>
+      <div id="form-error" class="form-error"></div>
+    </form>
+
+    <div class="panel">
+      <div class="panel-head"><h2>Security</h2></div>
+      <div class="kv"><span class="k">Panel path</span><span class="v mono">${esc(app.META.panelPath)}</span></div>
+      <div class="kv"><span class="k">Password</span><span class="v">Stored as a Worker secret (<span class="mono">PANEL_PASSWORD</span>). Change it with <span class="mono">wrangler secret put</span>.</span></div>
+      <div class="kv"><span class="k">Session</span><span class="v">HMAC-signed, HttpOnly, Secure, SameSite=Strict, 12 hours.</span></div>
+      <div class="kv"><span class="k">Logging</span><span class="v">The edge does not log destinations, UUIDs, or paths. The panel stores an audit log of configuration changes only.</span></div>
+      <div class="notice" style="margin-top:12px">Keep this panel on its own hostname, never link it from the cover site, and put Cloudflare Access in front of it if your plan allows. The panel is a control plane; it is not required for traffic to flow.</div>
+    </div>`;
+}
+
+function renderAudit() {
+  const rows = [...(app.S.audit || [])].reverse();
+  return `
+    <div class="panel tight">
+      <div class="panel-head" style="padding:18px 20px 0"><h2>Audit log</h2><span class="spacer"></span><span class="faint">${rows.length} entries</span></div>
+      <div class="table-wrap"><table><thead><tr><th>When</th><th>Action</th><th>Detail</th></tr></thead><tbody>
+        ${rows.map((a) => `<tr><td class="nowrap">${esc(fmt(a.at))}</td><td>${badge(a.action)}</td><td class="muted">${esc(a.detail)}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">No changes yet.</td></tr>'}
+      </tbody></table></div>
+    </div>`;
+}
+
+function renderLogin(error = '') {
+  document.title = 'Console';
+  root.className = '';
+  root.innerHTML = `
+    <div class="login-wrap">
+      <main class="login-card">
+        <div class="login-mark">${icon('shield', 22)}</div>
+        <h1>Console</h1>
+        <p>Private control plane. Sign in to continue.</p>
+        <form data-form="login">
+          <label class="field"><span>Password</span><input type="password" name="password" autocomplete="current-password" required autofocus></label>
+          <div class="form-actions"><button class="btn primary" type="submit" style="width:100%">Sign in</button></div>
+          <div class="login-error">${esc(error)}</div>
+        </form>
+      </main>
+    </div>`;
+}
+
+function markDirty() {
+  if (!app.S) return;
+  if (!app.dirty) {
+    app.dirty = true;
+    const el = document.querySelector('.topbar .badge');
+    if (el) {
+      el.className = 'badge warn';
+      el.textContent = 'Unpublished changes';
+    }
+  }
+}
+
+async function save(options = {}) {
+  if (!app.S) return false;
+  try {
+    const result = await api('/state', { method: 'PUT', body: { state: app.S, rev: app.S.rev } });
+    app.S = result.state;
+    app.META = result.meta;
+    app.dirty = false;
+    if (!options.silent) toast('Saved');
+    return true;
+  } catch (error) {
+    if (error.status === 409) {
+      await reload();
+      toast('State changed elsewhere; reloaded.', 'err');
+      return false;
+    }
+    throw error;
+  }
+}
+
+async function publish() {
+  try {
+    if (app.dirty) await save({ silent: true });
+    const result = await api('/publish', { method: 'POST' });
+    app.S = result.state;
+    app.META = result.meta;
+    app.dirty = false;
+    toast(`Published ${result.routes} route(s), ${result.subscriptions} subscription(s).`);
+    render();
+  } catch (error) {
+    const first = error.data && error.data.errors && error.data.errors[0] ? ` ${error.data.errors[0].message}` : '';
+    toast(`${error.message}${first}`, 'err');
+  }
+}
+
+async function reload() {
+  const data = await api('/state');
+  app.S = data.state;
+  app.META = data.meta;
+  app.dirty = false;
+  render();
+}
+
+function parseList(value, separator = /[\s,]+/) {
+  return String(value || '').split(separator).map((x) => x.trim()).filter(Boolean);
+}
+
+function parseNodeForm(form) {
+  const fd = new FormData(form);
+  const id = form.dataset.id;
+  const existing = app.S.nodes.find((n) => n.id === id) || blankNode();
+  const port = Number(fd.get('port'));
+  const mode = String(fd.get('addressMode') || 'workersdev');
+  const addressValue = String(fd.get('addressValue') || '').trim();
+  let echConfig = String(fd.get('echConfig') || '').trim();
+  if (!echConfig && fd.get('ech') === 'on' && mode === 'domain') {
+    const domain = app.S.domains.find((d) => d.host === addressValue);
+    if (domain) echConfig = domain.echConfig || '';
+  }
+  return {
+    ...existing,
+    id,
+    name: String(fd.get('name') || '').trim(),
+    enabled: fd.get('enabled') === 'on',
+    protocol: 'vless',
+    address: {
+      mode,
+      value: addressValue,
+      port: Number.isFinite(port) ? port : 443
+    },
+    transport: {
+      type: 'ws',
+      path: String(fd.get('path') || '').trim(),
+      earlyData: Number(fd.get('earlyData')) || 0
+    },
+    security: {
+      tls: fd.get('tls') === 'on',
+      ech: fd.get('ech') === 'on',
+      echConfig,
+      sni: String(fd.get('sni') || '').trim(),
+      host: String(fd.get('host') || '').trim(),
+      alpn: parseList(fd.get('alpn')),
+      fingerprint: String(fd.get('fingerprint') || 'chrome'),
+      fragment: fd.get('fragment') === 'on'
+    },
+    auth: { uuids: parseList(fd.get('uuids')) },
+    upstreamId: String(fd.get('upstreamId') || ''),
+    destPorts: parseList(fd.get('destPorts')).map(Number).filter((p) => Number.isInteger(p)),
+    allowCf: fd.get('allowCf') === 'on',
+    notes: String(fd.get('notes') || '')
+  };
+}
+
+function parseUserForm(form) {
+  const fd = new FormData(form);
+  const id = form.dataset.id;
+  const existing = app.S.users.find((u) => u.id === id) || blankUser();
+  const rawDate = String(fd.get('expiresAt') || '').trim();
+  return {
+    ...existing,
+    id,
+    name: String(fd.get('name') || '').trim(),
+    enabled: fd.get('enabled') === 'on',
+    token: String(fd.get('token') || '').trim(),
+    nodeIds: fd.getAll('nodeIds').map(String),
+    expiresAt: rawDate ? `${rawDate}T23:59:59.000Z` : ''
+  };
+}
+
+async function handleForm(form) {
+  const name = form.dataset.form;
+  if (name === 'login') {
+    try {
+      const fd = new FormData(form);
+      await api('/login', { method: 'POST', body: { password: fd.get('password') } });
+      await boot();
+    } catch (error) {
+      renderLogin(error.message);
+    }
+    return;
+  }
+
+  if (name === 'node') {
+    const node = parseNodeForm(form);
+    const index = app.S.nodes.findIndex((n) => n.id === node.id);
+    if (index === -1) app.S.nodes.push(node);
+    else app.S.nodes[index] = node;
+    await save();
+    app.view = 'nodes';
+    app.edit = null;
+    render();
+    return;
+  }
+
+  if (name === 'user') {
+    const user = parseUserForm(form);
+    const index = app.S.users.findIndex((u) => u.id === user.id);
+    if (index === -1) app.S.users.push(user);
+    else app.S.users[index] = user;
+    await save();
+    app.view = 'users';
+    app.edit = null;
+    render();
+    return;
+  }
+
+  if (name === 'settings') {
+    const fd = new FormData(form);
+    app.S.settings = {
+      ...app.S.settings,
+      edgeHost: String(fd.get('edgeHost') || '').trim(),
+      panelTitle: String(fd.get('panelTitle') || '').trim() || 'CV',
+      defaultFingerprint: String(fd.get('defaultFingerprint') || 'chrome'),
+      defaultAlpn: parseList(fd.get('defaultAlpn')),
+      defaultEarlyData: Number(fd.get('defaultEarlyData')) || 0,
+      subscriptionUpdateHours: Number(fd.get('subscriptionUpdateHours')) || 12,
+      blockPorts: parseList(fd.get('blockPorts')).map(Number).filter((p) => Number.isInteger(p)),
+      allowCfDest: fd.get('allowCfDest') === 'on',
+      maxHeaderBytes: Number(fd.get('maxHeaderBytes')) || 4096,
+      coverEnabled: fd.get('coverEnabled') === 'on',
+      coverHtml: String(fd.get('coverHtml') || ''),
+      notFoundHtml: String(fd.get('notFoundHtml') || '')
+    };
+    await save();
+    render();
+    return;
+  }
+
+  if (name === 'domain') {
+    const fd = new FormData(form);
+    app.S.domains.push({
+      id: rid('dom'),
+      host: String(fd.get('host') || '').trim().toLowerCase(),
+      zoneId: '',
+      ech: String(fd.get('ech') || 'auto'),
+      echConfig: '',
+      notes: ''
+    });
+    await save();
+    render();
+    return;
+  }
+
+  if (name === 'pool') {
+    const fd = new FormData(form);
+    app.S.ipPools.push({
+      id: rid('pool'),
+      name: String(fd.get('name') || '').trim(),
+      tag: String(fd.get('tag') || '').trim(),
+      addresses: parseList(fd.get('addresses'))
+    });
+    await save();
+    render();
+    return;
+  }
+
+  if (name === 'upstream') {
+    const fd = new FormData(form);
+    app.S.upstreams.push({
+      id: rid('up'),
+      name: String(fd.get('name') || '').trim(),
+      type: String(fd.get('type') || 'socks5'),
+      host: String(fd.get('host') || '').trim(),
+      port: Number(fd.get('port')) || 1080,
+      username: String(fd.get('username') || ''),
+      password: String(fd.get('password') || ''),
+      notes: ''
+    });
+    await save();
+    render();
+  }
+}
+
+async function previewNode(form) {
+  const node = parseNodeForm(form);
+  const box = document.getElementById('node-preview');
+  if (!box) return;
+  box.innerHTML = '<div class="panel"><span class="muted">Building preview…</span></div>';
+  try {
+    const result = await api('/preview', { method: 'POST', body: { node } });
+    const errors = result.errors || [];
+    const warnings = result.warnings || [];
+    if (!result.ok) {
+      box.innerHTML = `<div class="panel danger"><div class="panel-head"><h2>Preview failed</h2></div>${errors.map((e) => `<div class="notice" style="margin-bottom:8px">${esc(e.message)}</div>`).join('')}</div>`;
+      return;
+    }
+    box.innerHTML = `
+      <div class="panel">
+        <div class="panel-head"><h2>Client preview</h2><span class="spacer"></span>${warnings.length ? badge(`${warnings.length} warning(s)`, 'warn') : badge('Valid', 'ok')}</div>
+        ${warnings.length ? `<div class="notice" style="margin-bottom:12px">${warnings.map((w) => esc(w)).join('<br>')}</div>` : ''}
+        <div class="stack">
+          <div><div class="field"><span>V2rayNG / vless://</span></div>${codeBlock('preview-vless', result.links.vless)}</div>
+          <div><div class="field"><span>Clash Meta</span></div>${codeBlock('preview-clash', result.links.clash)}</div>
+          <div><div class="field"><span>sing-box outbound</span></div>${codeBlock('preview-singbox', result.links.singbox)}</div>
+          <div><div class="field"><span>Xray outbound</span></div>${codeBlock('preview-xray', result.links.xray)}</div>
+        </div>
+      </div>`;
+  } catch (error) {
+    box.innerHTML = `<div class="panel danger"><div class="panel-head"><h2>Preview failed</h2></div><div class="notice">${esc(error.message)}</div></div>`;
+  }
+}
+
+async function handleAction(action, el) {
+  if (action === 'logout') {
+    try { await api('/logout', { method: 'POST' }); } catch {}
+    app.S = null;
+    renderLogin();
+    return;
+  }
+  if (action === 'theme') {
+    const html = document.documentElement;
+    html.dataset.theme = html.dataset.theme === 'dark' ? 'light' : 'dark';
+    return;
+  }
+  if (action === 'publish') return publish();
+  if (action === 'new-node') {
+    app.edit = blankNode();
+    app.view = 'node';
+    render();
+    return;
+  }
+  if (action === 'edit-node') {
+    app.edit = app.S.nodes.find((n) => n.id === el.dataset.id);
+    app.view = 'node';
+    render();
+    return;
+  }
+  if (action === 'clone-node') {
+    const source = app.S.nodes.find((n) => n.id === el.dataset.id);
+    if (!source) return;
+    const clone = JSON.parse(JSON.stringify(source));
+    clone.id = rid('node');
+    clone.name = `${source.name} copy`;
+    clone.transport.path = `/api/${token(6).toLowerCase().replace(/[^a-z0-9]/g, '') || 'live'}`;
+    clone.auth.uuids = [crypto.randomUUID()];
+    app.S.nodes.push(clone);
+    await save();
+    app.edit = clone;
+    app.view = 'node';
+    render();
+    return;
+  }
+  if (action === 'delete-node') {
+    const node = app.S.nodes.find((n) => n.id === el.dataset.id);
+    if (!node) return;
+    if (!confirm(`Delete node "${node.name}"? This cannot be undone.`)) return;
+    app.S.nodes = app.S.nodes.filter((n) => n.id !== node.id);
+    await save();
+    app.view = 'nodes';
+    app.edit = null;
+    render();
+    return;
+  }
+  if (action === 'new-user') {
+    app.edit = blankUser();
+    app.view = 'user';
+    render();
+    return;
+  }
+  if (action === 'edit-user') {
+    app.edit = app.S.users.find((u) => u.id === el.dataset.id);
+    app.view = 'user';
+    render();
+    return;
+  }
+  if (action === 'delete-user') {
+    const user = app.S.users.find((u) => u.id === el.dataset.id);
+    if (!user) return;
+    if (!confirm(`Delete user "${user.name}" and revoke the subscription?`)) return;
+    app.S.users = app.S.users.filter((u) => u.id !== user.id);
+    await save();
+    app.view = 'users';
+    app.edit = null;
+    render();
+    return;
+  }
+  if (action === 'preview-node') {
+    const form = document.querySelector('form[data-form="node"]');
+    if (form) await previewNode(form);
+    return;
+  }
+  if (action === 'gen-uuid') {
+    const box = document.getElementById(el.dataset.target);
+    if (box) {
+      box.value = (box.value.trim() ? box.value.trim() + '\n' : '') + crypto.randomUUID();
+      markDirty();
+    }
+    return;
+  }
+  if (action === 'rotate-token') {
+    const input = document.getElementById('user-token');
+    if (input) {
+      input.value = token(24);
+      markDirty();
+      toast('New token generated. Save to apply.');
+    }
+    return;
+  }
+  if (action === 'copy' || action === 'copy-target') {
+    let value = el.dataset.value || '';
+    if (action === 'copy-target') {
+      const target = document.getElementById(el.dataset.target);
+      value = target ? target.textContent : '';
+    }
+    try {
+      await navigator.clipboard.writeText(value);
+      toast('Copied');
+    } catch {
+      const area = document.createElement('textarea');
+      area.value = value;
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.select();
+      document.execCommand('copy');
+      area.remove();
+      toast('Copied');
+    }
+    return;
+  }
+  if (action === 'fetch-ech') {
+    const domain = app.S.domains.find((d) => d.id === el.dataset.id);
+    if (!domain) return;
+    try {
+      const result = await api(`/ech?domain=${encodeURIComponent(domain.host)}`);
+      if (!result.ech) {
+        toast('No ECH record returned for this domain.', 'err');
+        return;
+      }
+      domain.echConfig = result.ech;
+      domain.ech = 'on';
+      await save();
+      toast('ECH config stored.');
+      render();
+    } catch (error) {
+      toast(error.message, 'err');
+    }
+    return;
+  }
+  if (action === 'test-upstream') {
+    const upstream = app.S.upstreams.find((u) => u.id === el.dataset.id);
+    if (!upstream) return;
+    try {
+      const result = await api('/test', { method: 'POST', body: { host: upstream.host, port: upstream.port } });
+      toast(`TCP connect: ${result.ms} ms`);
+    } catch (error) {
+      toast(error.message, 'err');
+    }
+    return;
+  }
+  if (action === 'del-domain') {
+    app.S.domains = app.S.domains.filter((d) => d.id !== el.dataset.id);
+    await save();
+    render();
+    return;
+  }
+  if (action === 'del-pool') {
+    app.S.ipPools = app.S.ipPools.filter((p) => p.id !== el.dataset.id);
+    await save();
+    render();
+    return;
+  }
+  if (action === 'del-upstream') {
+    app.S.upstreams = app.S.upstreams.filter((u) => u.id !== el.dataset.id);
+    await save();
+    render();
+    return;
+  }
+  if (action === 'restore') {
+    document.getElementById('restore-file')?.click();
+    return;
+  }
+}
+
+root.addEventListener('click', async (event) => {
+  const nav = event.target.closest('[data-nav]');
+  if (nav) {
+    app.view = nav.dataset.nav;
+    app.edit = null;
+    render();
+    return;
+  }
+  const el = event.target.closest('[data-action]');
+  if (!el) return;
+  try {
+    await handleAction(el.dataset.action, el);
+  } catch (error) {
+    toast(error.message, 'err');
+    const box = document.getElementById('form-error');
+    if (box) box.textContent = error.message;
+  }
+});
+
+root.addEventListener('submit', async (event) => {
+  const form = event.target.closest('form[data-form]');
+  if (!form) return;
+  event.preventDefault();
+  try {
+    await handleForm(form);
+  } catch (error) {
+    toast(error.message, 'err');
+    const box = document.getElementById('form-error');
+    if (box) box.textContent = error.message;
+  }
+});
+
+root.addEventListener('input', (event) => {
+  if (event.target.closest('form[data-form="login"]')) return;
+  markDirty();
+});
+
+root.addEventListener('change', (event) => {
+  if (event.target.id === 'restore-file') {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || '{}'));
+        const result = await api('/restore', { method: 'POST', body: { state: parsed.state || parsed } });
+        app.S = result.state;
+        app.META = result.meta;
+        app.dirty = false;
+        toast('Backup restored.');
+        render();
+      } catch (error) {
+        toast(error.message, 'err');
+      }
+    };
+    reader.readAsText(file);
+    return;
+  }
+  if (event.target.closest('form[data-form="login"]')) return;
+  markDirty();
+});
+
+async function boot() {
+  try {
+    const session = await api('/session');
+    if (!session.authenticated) return renderLogin();
+    const data = await api('/state');
+    app.S = data.state;
+    app.META = data.meta;
+    app.dirty = false;
+    app.view = 'dashboard';
+    render();
+  } catch (error) {
+    renderLogin(error.message);
+  }
+}
+
+boot();

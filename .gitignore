@@ -1,0 +1,15 @@
+node_modules/
+.wrangler/
+apps/edge/wrangler.generated.toml
+apps/panel/wrangler.generated.toml
+.cv-install.json
+cv-secrets.txt
+.DS_Store
+*.log
+
+.env
+.dev.vars
+apps/panel/.dev.vars
+apps/*/wrangler.test.toml
+apps/*/wrangler.ci.toml
+coverage/

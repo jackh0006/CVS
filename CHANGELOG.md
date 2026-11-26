@@ -1,0 +1,37 @@
+# Changelog
+
+## 1.0.0 — 2026-11-26
+
+Initial release.
+
+### Edge
+
+- VLESS over WebSocket + TLS relay on Cloudflare Workers.
+- TCP-only destination relay via `connect()`; IPv4, IPv6, and domain destinations.
+- UUID authentication with constant-time comparison and secret WS paths.
+- Xray/Clash/sing-box early data (`Sec-WebSocket-Protocol`).
+- Backpressure, connect/header timeouts, idempotent close, no destination logging.
+- Destination policy: private/loopback/metadata IPs, port 25, optional port allowlist.
+- Optional SOCKS5 / HTTP CONNECT / raw upstream for Cloudflare-hosted destinations.
+- Cover HTML and 404 page.
+- Subscriptions: base64 VLESS, raw VLESS, Clash Meta, sing-box, Xray.
+
+### Panel
+
+- Hidden path, password login, HMAC session cookie, CSRF header, login rate limit.
+- Nodes: address modes, ports, paths, multiple UUIDs, SNI/Host, ALPN, uTLS fingerprint, ECH, Fragment, early data, upstream, destination ports.
+- Cloning, publish, revision conflict handling, audit log.
+- Users and subscription tokens with expiry and per-user node selection.
+- Domains with ECH lookup over DoH, IP pools, upstream relays with TCP test.
+- Cover site editor, settings, backup/restore.
+
+### Installer
+
+- One command: KV namespace, edge deploy, hidden panel deploy, secrets, panel URL.
+- Idempotent names/path/KV reuse.
+- Node 20+ with pinned Wrangler 4.70.0.
+- `--dry-run`, `--password`, `--kv-id`, `--save-secrets`, `--panel-path`.
+
+### Docs
+
+- README quick start, threat model, compatibility matrix, runbook, security policy.

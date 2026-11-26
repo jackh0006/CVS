@@ -1,0 +1,372 @@
+import { connect } from 'cloudflare:sockets';
+import {
+  addAudit,
+  defaultState,
+  normalizeNode,
+  normalizeState,
+  nowIso,
+  validateState
+} from '../../../packages/shared/src/schema.js';
+import { buildEdgeConfig, buildNodeArtifacts } from '../../../packages/shared/src/compile.js';
+import { isIpLiteral, isPrivateIp, isValidHostname } from '../../../packages/shared/src/cf-ranges.js';
+import { isValidUuid } from '../../../packages/shared/src/vless.js';
+import {
+  clearCookie,
+  issueSession,
+  parseCookies,
+  safeEqual,
+  sessionCookie,
+  verifySession
+} from './auth.js';
+const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+
+const COOKIE = 'cv_sess';
+const BASE_HEADERS = {
+  'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
+  'referrer-policy': 'no-referrer',
+  'x-robots-tag': 'noindex, nofollow',
+  'cache-control': 'no-store'
+};
+
+function panelPath(env) {
+  let path = typeof env.PANEL_PATH === 'string' && env.PANEL_PATH ? env.PANEL_PATH : '/console';
+  if (!path.startsWith('/')) path = `/${path}`;
+  path = path.replace(/\/+$/, '');
+  if (!path || path === '/') path = '/console';
+  return path;
+}
+
+function json(data, status = 200, headers = {}) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      ...BASE_HEADERS,
+      'content-type': 'application/json; charset=utf-8',
+      ...headers
+    }
+  });
+}
+
+function text(body, status = 200, type = 'text/plain; charset=utf-8') {
+  return new Response(body, {
+    status,
+    headers: { ...BASE_HEADERS, 'content-type': type }
+  });
+}
+
+async function serveAsset(env, request, path, type, withCsp = false) {
+  if (!env.ASSETS) return text('Assets binding is missing. Redeploy the panel with the [assets] section.', 500);
+  const url = new URL(request.url);
+  url.pathname = path;
+  const assetResponse = await env.ASSETS.fetch(new Request(url.toString(), { method: 'GET', headers: request.headers }));
+  const headers = new Headers(assetResponse.headers);
+  headers.set('content-type', type);
+  headers.set('cache-control', 'no-store');
+  headers.set('x-content-type-options', 'nosniff');
+  headers.set('x-frame-options', 'DENY');
+  headers.set('referrer-policy', 'no-referrer');
+  headers.set('x-robots-tag', 'noindex, nofollow');
+  if (withCsp) headers.set('content-security-policy', CSP);
+  return new Response(assetResponse.body, { status: assetResponse.status, headers });
+}
+
+async function readJson(request, limit = 2_000_000) {
+  const body = await request.text();
+  if (body.length > limit) throw new Error('Request body is too large.');
+  if (!body) return {};
+  try {
+    return JSON.parse(body);
+  } catch {
+    throw new Error('Invalid JSON.');
+  }
+}
+
+function clientIp(request) {
+  return request.headers.get('cf-connecting-ip') || request.headers.get('x-forwarded-for') || 'unknown';
+}
+
+async function rateLimited(env, request) {
+  const key = `panel:rl:${clientIp(request)}`;
+  const current = Number(await env.CV_KV.get(key)) || 0;
+  if (current >= 10) return true;
+  await env.CV_KV.put(key, String(current + 1), { expirationTtl: 300 });
+  return false;
+}
+
+async function authenticated(request, env) {
+  if (!env.SESSION_SECRET) return false;
+  const token = parseCookies(request.headers.get('cookie'))[COOKIE];
+  return verifySession(env.SESSION_SECRET, token);
+}
+
+async function requireAuth(request, env) {
+  if (await authenticated(request, env)) return null;
+  return json({ error: 'Authentication required.' }, 401);
+}
+
+async function loadState(env) {
+  const stored = await env.CV_KV.get('panel:state', 'json');
+  if (stored && typeof stored === 'object') {
+    const state = normalizeState(stored, env);
+    if (!state.settings.edgeHost && env.EDGE_HOST) state.settings.edgeHost = env.EDGE_HOST;
+    return state;
+  }
+  const state = normalizeState(defaultState(env), env);
+  if (!state.settings.edgeHost && env.EDGE_HOST) state.settings.edgeHost = env.EDGE_HOST;
+  await env.CV_KV.put('panel:state', JSON.stringify(state));
+  return state;
+}
+
+async function saveState(env, next, expectedRev, action, detail) {
+  const current = await loadState(env);
+  if (Number.isInteger(expectedRev) && current.rev !== expectedRev) {
+    return { conflict: true, state: current };
+  }
+  next.rev = current.rev + 1;
+  next.updatedAt = nowIso();
+  addAudit(next, 'owner', action, detail);
+  await env.CV_KV.put('panel:state', JSON.stringify(next));
+  return { state: next };
+}
+
+async function meta(env, state) {
+  const edge = await env.CV_KV.get('edge:config', 'json');
+  return {
+    edgeHost: state.settings.edgeHost || '',
+    panelPath: panelPath(env),
+    publishedAt: edge?.publishedAt || '',
+    publishedRev: edge?.rev || 0,
+    routeCount: edge?.routes ? Object.keys(edge.routes).length : 0,
+    subCount: edge?.subs ? Object.keys(edge.subs).length : 0,
+    stateRev: state.rev
+  };
+}
+
+async function fetchEch(env, domain) {
+  if (!isValidHostname(domain)) throw new Error('Domain must be a hostname.');
+  const doh = env.DOH_URL || 'https://cloudflare-dns.com/dns-query';
+  const response = await fetch(`${doh}?name=${encodeURIComponent(domain)}&type=HTTPS`, {
+    headers: { accept: 'application/dns-json' }
+  });
+  if (!response.ok) throw new Error(`DNS lookup failed (${response.status}).`);
+  const data = await response.json();
+  const answers = Array.isArray(data.Answer) ? data.Answer : [];
+  let ech = '';
+  for (const answer of answers) {
+    if (answer.type !== 65 || typeof answer.data !== 'string') continue;
+    const match = /(?:^|\s)ech="?([^"\s]+)"?/.exec(answer.data);
+    if (match) {
+      ech = match[1];
+      break;
+    }
+  }
+  return { domain, ech, answers };
+}
+
+async function testConnect(host, port) {
+  if (!isValidHostname(host) && !isIpLiteral(host)) throw new Error('Host must be a hostname or IP.');
+  if (isIpLiteral(host) && isPrivateIp(host)) throw new Error('Private addresses are not tested.');
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Port must be 1-65535.');
+  const started = Date.now();
+  const socket = connect({ hostname: host, port });
+  await Promise.race([
+    socket.opened,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('Connection timed out.')), 10000))
+  ]);
+  const ms = Date.now() - started;
+  try { await socket.close(); } catch {}
+  return { ok: true, ms };
+}
+
+async function handleApi(request, env, sub, url) {
+  const method = request.method.toUpperCase();
+
+  if (sub === 'health') {
+    return json({
+      ok: true,
+      configured: Boolean(env.CV_KV && env.PANEL_PASSWORD && env.SESSION_SECRET),
+      time: nowIso()
+    });
+  }
+
+  if (sub === 'session') {
+    return json({ authenticated: await authenticated(request, env), base: panelPath(env) });
+  }
+
+  if (sub === 'login' && method === 'POST') {
+    if (!env.PANEL_PASSWORD) return json({ error: 'PANEL_PASSWORD is not configured.' }, 500);
+    if (await rateLimited(env, request)) return json({ error: 'Too many attempts. Try again in a few minutes.' }, 429);
+    const body = await readJson(request);
+    if (!(await safeEqual(body.password || '', env.PANEL_PASSWORD))) {
+      return json({ error: 'Incorrect password.' }, 401);
+    }
+    await env.CV_KV.delete(`panel:rl:${clientIp(request)}`).catch(() => {});
+    if (!env.SESSION_SECRET) return json({ error: 'SESSION_SECRET is not configured.' }, 500);
+    const token = await issueSession(env.SESSION_SECRET);
+    return json({ ok: true }, 200, {
+      'set-cookie': sessionCookie(COOKIE, token, panelPath(env), 43200, url.protocol === 'https:')
+    });
+  }
+
+  if (sub === 'logout' && method === 'POST') {
+    return json({ ok: true }, 200, {
+      'set-cookie': clearCookie(COOKIE, panelPath(env), url.protocol === 'https:')
+    });
+  }
+
+  const authError = await requireAuth(request, env);
+  if (authError) return authError;
+
+  if (method !== 'GET' && method !== 'HEAD') {
+    const origin = request.headers.get('origin');
+    if (origin && origin !== url.origin) return json({ error: 'Cross-origin request refused.' }, 403);
+    if (request.headers.get('x-cv-request') !== '1') return json({ error: 'Missing request header.' }, 403);
+  }
+
+  if (sub === 'state' && method === 'GET') {
+    const state = await loadState(env);
+    return json({ state, meta: await meta(env, state) });
+  }
+
+  if (sub === 'state' && (method === 'PUT' || method === 'POST')) {
+    const body = await readJson(request);
+    const normalized = normalizeState(body.state || body, env);
+    const validation = validateState(normalized, env);
+    if (!validation.ok) {
+      return json({ error: 'Validation failed.', errors: validation.errors, warnings: validation.warnings }, 400);
+    }
+    const result = await saveState(env, validation.state, Number(body.rev), 'state.update', 'Panel state saved.');
+    if (result.conflict) return json({ error: 'State changed elsewhere. Reload and try again.', state: result.state }, 409);
+    return json({ state: result.state, meta: await meta(env, result.state), warnings: validation.warnings });
+  }
+
+  if (sub === 'preview' && method === 'POST') {
+    const body = await readJson(request);
+    const state = await loadState(env);
+    const node = normalizeNode(body.node || {});
+    if (!node.auth.uuids.length || !isValidUuid(node.auth.uuids[0])) {
+      node.auth.uuids = [crypto.randomUUID()];
+    }
+    const nodes = state.nodes.filter((n) => n.id !== node.id).concat(node);
+    const candidate = { ...state, nodes };
+    const validation = validateState(candidate, env);
+    const relevant = validation.errors.filter((e) => e.path === `nodes.${node.id}` || e.path.startsWith('settings.'));
+    if (relevant.length) {
+      return json({ ok: false, errors: relevant, warnings: validation.warnings });
+    }
+    return json({
+      ok: true,
+      node,
+      links: buildNodeArtifacts(node, candidate),
+      warnings: validation.warnings
+    });
+  }
+
+  if (sub === 'publish' && method === 'POST') {
+    const state = await loadState(env);
+    const validation = validateState(state, env);
+    if (!validation.ok) {
+      return json({ error: 'Fix validation errors before publishing.', errors: validation.errors, warnings: validation.warnings }, 400);
+    }
+    const config = buildEdgeConfig(validation.state);
+    // saveState() increments rev after this write, so publish the next revision.
+    config.rev = validation.state.rev + 1;
+    await env.CV_KV.put('edge:config', JSON.stringify(config));
+    validation.state.lastPublishedAt = config.publishedAt;
+    const result = await saveState(env, validation.state, validation.state.rev, 'publish', `Published ${Object.keys(config.routes).length} route(s).`);
+    if (result.conflict) return json({ error: 'State changed while publishing. Try again.', state: result.state }, 409);
+    return json({
+      ok: true,
+      publishedAt: config.publishedAt,
+      routes: Object.keys(config.routes).length,
+      subscriptions: Object.keys(config.subs).length,
+      state: result.state,
+      meta: await meta(env, result.state),
+      warnings: validation.warnings
+    });
+  }
+
+  if (sub === 'ech' && method === 'GET') {
+    try {
+      const result = await fetchEch(env, (url.searchParams.get('domain') || '').trim().toLowerCase());
+      return json(result);
+    } catch (error) {
+      return json({ error: error.message || 'ECH lookup failed.' }, 400);
+    }
+  }
+
+  if (sub === 'test' && method === 'POST') {
+    const body = await readJson(request);
+    try {
+      return json(await testConnect(String(body.host || ''), Number(body.port)));
+    } catch (error) {
+      return json({ ok: false, error: error.message || 'Connection failed.' }, 400);
+    }
+  }
+
+  if (sub === 'backup' && method === 'GET') {
+    const state = await loadState(env);
+    return new Response(JSON.stringify({ exportedAt: nowIso(), state }, null, 2), {
+      headers: {
+        ...BASE_HEADERS,
+        'content-type': 'application/json; charset=utf-8',
+        'content-disposition': 'attachment; filename="cv-backup.json"'
+      }
+    });
+  }
+
+  if (sub === 'restore' && method === 'POST') {
+    const body = await readJson(request);
+    const validation = validateState(body.state || body, env);
+    if (!validation.ok) return json({ error: 'Invalid backup.', errors: validation.errors }, 400);
+    const result = await saveState(env, validation.state, undefined, 'restore', 'State restored from backup.');
+    return json({ ok: true, state: result.state, meta: await meta(env, result.state) });
+  }
+
+  if (sub === 'audit' && method === 'GET') {
+    const state = await loadState(env);
+    return json({ audit: [...state.audit].reverse() });
+  }
+
+  return json({ error: 'Not found.' }, 404);
+}
+
+export default {
+  async fetch(request, env) {
+    const base = panelPath(env);
+    const url = new URL(request.url);
+
+    if (request.method === 'GET' && url.pathname === base) {
+      return Response.redirect(`${url.origin}${base}/`, 308);
+    }
+
+    if (url.pathname !== base && !url.pathname.startsWith(`${base}/`)) {
+      return text('Not Found', 404);
+    }
+
+    const rest = url.pathname.slice(base.length) || '/';
+
+    if (rest === '/' || rest === '/index.html') {
+      return serveAsset(env, request, '/index.html', 'text/html; charset=utf-8', true);
+    }
+    if (rest === '/styles.css') {
+      return serveAsset(env, request, '/styles.css', 'text/css; charset=utf-8');
+    }
+    if (rest === '/app.js') {
+      return serveAsset(env, request, '/app.js', 'text/javascript; charset=utf-8');
+    }
+    if (rest === '/favicon.ico') {
+      return new Response(null, { status: 204, headers: BASE_HEADERS });
+    }
+    if (rest.startsWith('/api/')) {
+      try {
+        return await handleApi(request, env, rest.slice('/api/'.length), url);
+      } catch (error) {
+        return json({ error: error.message || 'Server error.' }, 500);
+      }
+    }
+
+    return text('Not Found', 404);
+  }
+};

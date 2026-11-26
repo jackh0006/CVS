@@ -1,0 +1,88 @@
+import { loadConfig } from './config.js';
+import { handleVless } from './relay.js';
+import { subscriptionBody } from '../../../packages/shared/src/compile.js';
+
+const HTML_HEADERS = {
+  'content-type': 'text/html; charset=utf-8',
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'no-referrer',
+  'cache-control': 'public, max-age=300'
+};
+
+const NOT_FOUND_FALLBACK = '<!doctype html><meta charset="utf-8"><title>404</title><h1>404</h1>';
+
+function decodeEarlyData(value) {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  // Xray sends base64.RawURLEncoding. Some clients send a comma-separated list.
+  const token = value.split(',')[0].trim();
+  if (!token || token.length > 8192) return null;
+  try {
+    const padded = token.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (token.length % 4)) % 4);
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
+function notFound(config) {
+  return new Response(config?.settings?.notFoundHtml || NOT_FOUND_FALLBACK, {
+    status: 404,
+    headers: { ...HTML_HEADERS, 'cache-control': 'no-store' }
+  });
+}
+
+export default {
+  async fetch(request, env) {
+    const config = await loadConfig(env);
+    if (!config) {
+      return new Response('Not found', { status: 404, headers: { 'cache-control': 'no-store' } });
+    }
+
+    const url = new URL(request.url);
+    const upgrade = (request.headers.get('upgrade') || '').toLowerCase();
+
+    if (upgrade === 'websocket') {
+      const route = config.routes?.[url.pathname];
+      if (!route) return notFound(config);
+
+      const pair = new WebSocketPair();
+      const [client, server] = Object.values(pair);
+      server.accept();
+      handleVless(server, route, decodeEarlyData(request.headers.get('sec-websocket-protocol'))).catch(() => {
+        try { server.close(1011); } catch {}
+      });
+      return new Response(null, { status: 101, webSocket: client });
+    }
+
+    if (request.method === 'GET' && url.pathname.startsWith('/sub/')) {
+      const token = decodeURIComponent(url.pathname.slice('/sub/'.length)).replace(/\/+$/, '');
+      const sub = config.subs?.[token];
+      if (!sub) return notFound(config);
+      const format = (url.searchParams.get('format') || '').toLowerCase();
+      const payload = subscriptionBody(sub, format);
+      return new Response(payload.body, {
+        status: 200,
+        headers: {
+          'content-type': payload.type,
+          'cache-control': 'no-store',
+          'profile-update-interval': String(sub.updateHours || 12),
+          'x-content-type-options': 'nosniff'
+        }
+      });
+    }
+
+    if (request.method === 'GET' || request.method === 'HEAD') {
+      if (config.settings?.coverEnabled !== false && (url.pathname === '/' || url.pathname === '/index.html')) {
+        return new Response(config.settings?.coverHtml || '', {
+          status: 200,
+          headers: HTML_HEADERS
+        });
+      }
+    }
+
+    return notFound(config);
+  }
+};
