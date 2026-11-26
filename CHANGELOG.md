@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.3 — 2026-11-26
+
+- The installer automatically opens the Cloudflare API Tokens page when authorization is needed.
+- Token instructions now match the current dashboard: **My Profile → API Tokens → Create Token → Edit Cloudflare Workers → Use template**.
+- Added `--no-browser` / `CV_NO_BROWSER=1`.
+- Clarified Account-owned tokens vs. My Profile tokens.
+- Added a copy-paste Custom Token permission list.
+
 ## 1.0.2 — 2026-11-26
 
 - The installer now passes a real stdin to Wrangler, so `wrangler login` works for KV and deploy operations.

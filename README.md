@@ -99,16 +99,20 @@ No `npm install` is required. Wrangler is fetched with `npx`.
 
 ## Cloudflare authorization
 
-The installer uses an existing `wrangler login` when it can. If Wrangler reports a non-interactive environment, or you prefer a token, create one:
+The installer uses an existing `wrangler login` when it can. If Wrangler reports a non-interactive environment, or you prefer a token, the installer **opens the Cloudflare token page automatically** and offers a hidden prompt.
 
-1. Open **[dash.cloudflare.com/profile/api-tokens](https://dash.cloudflare.com/profile/api-tokens)**.
-2. Create a token with the **Edit Cloudflare Workers** template, or a Custom Token with:
+Manual path:
+
+1. In the Cloudflare dashboard, click the **profile/avatar** (top-right) → **My Profile** → **API Tokens**.
+   If you are on **Manage Account → API Tokens**, switch to **My Profile** first — that is where the templates live.
+2. Click **Create Token** → **Edit Cloudflare Workers** → **Use template**.
+   Or **Create Custom Token** with:
    - Account → **Workers Scripts** → Edit
    - Account → **Workers KV Storage** → Edit
    - Account → **Account Settings** → Read
    - Optional for custom domains: Zone → **Workers Routes** → Edit, Zone → **DNS** → Edit, Zone → **Zone** → Read
 3. Include your account under Account resources. Use all zones (or the specific zone).
-4. Export it and rerun:
+4. **Continue to summary** → **Create Token** → copy the token (shown once). Export it and rerun:
 
 ```bash
 export CLOUDFLARE_API_TOKEN="your-token"

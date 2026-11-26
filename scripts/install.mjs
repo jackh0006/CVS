@@ -11,7 +11,7 @@
  *   node scripts/install.mjs --dry-run
  */
 
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -81,6 +81,7 @@ function parseArgs(argv) {
     if (arg === '--help' || arg === '-h') out.flags.add('help');
     else if (arg === '--dry-run') out.flags.add('dry-run');
     else if (arg === '--save-secrets') out.flags.add('save-secrets');
+    else if (arg === '--no-browser') out.flags.add('no-browser');
     else if (arg === '--yes' || arg === '-y') out.flags.add('yes');
     else if (arg.startsWith('--password=')) out.values.password = arg.slice('--password='.length);
     else if (arg === '--password') out.values.password = argv[++i] || '';
@@ -114,11 +115,13 @@ Options:
   --panel-path <path>    Secret panel path, e.g. /c-abc123 (otherwise generated)
   --save-secrets         Write the generated password to cv-secrets.txt (0600)
   --dry-run              Print the plan without creating or deploying anything
+  --no-browser           Do not open the Cloudflare token page automatically
   --help                 Show this help
 
 Cloudflare authorization:
-  The installer will use an existing \`wrangler login\`, or ask for an API token.
-  Create a token: https://dash.cloudflare.com/profile/api-tokens
+  The installer will use an existing \`wrangler login\`, or ask for an API token
+  and open the token page automatically.
+  Create a token: My Profile -> API Tokens -> Create Token -> Edit Cloudflare Workers.
     Account -> Workers Scripts -> Edit
     Account -> Workers KV Storage -> Edit
     Account -> Account Settings -> Read
@@ -138,15 +141,31 @@ Environment:
 }
 
 let tokenHelpShown = false;
+let tokenFailureReported = false;
 
 function tokenHelp() {
   if (tokenHelpShown) return;
   tokenHelpShown = true;
+
+  if (!browserOpened) {
+    browserOpened = openBrowser(TOKEN_URL);
+    if (browserOpened) say(`${C.dim}Opening ${TOKEN_URL} …${C.reset}`);
+  }
+
   say('');
   say(`${C.bold}Cloudflare API token${C.reset}`);
-  say(`  1. Open ${C.cyan}https://dash.cloudflare.com/profile/api-tokens${C.reset}`);
-  say('  2. Create Token → use the "Edit Cloudflare Workers" template, or a Custom Token.');
-  say('  3. Required permissions:');
+  say(`  1. In the Cloudflare dashboard, click the profile/avatar (top-right) → ${C.bold}My Profile${C.reset} → ${C.bold}API Tokens${C.reset}.`);
+  say(`     ${C.dim}If you are on "Manage Account → API Tokens", switch to My Profile first.${C.reset}`);
+  say(`  2. Click ${C.bold}Create Token${C.reset} → ${C.bold}Edit Cloudflare Workers${C.reset} → ${C.bold}Use template${C.reset}.`);
+  say('     (Or "Create Custom Token" and add the permissions below.)');
+  say('  3. Choose the account under Account resources. Zone resources: all zones, or the zone you use.');
+  say('  4. Click Continue to summary → Create Token. Copy the token (shown once).');
+  say('  5. Paste it at the hidden prompt below, or run:');
+  say(`       ${C.dim}export CLOUDFLARE_API_TOKEN="..."${C.reset}`);
+  say(`       ${C.dim}export CLOUDFLARE_ACCOUNT_ID="..."   # multiple accounts only${C.reset}`);
+  say(`       ${C.dim}bash install.sh${C.reset}`);
+  say('');
+  say(`${C.bold}If you create a Custom Token instead of the template:${C.reset}`);
   say('       Account → Workers Scripts → Edit');
   say('       Account → Workers KV Storage → Edit');
   say('       Account → Account Settings → Read');
@@ -154,11 +173,9 @@ function tokenHelp() {
   say('       Zone → Workers Routes → Edit');
   say('       Zone → DNS → Edit');
   say('       Zone → Zone → Read');
-  say('  4. Account resources: include your account. Zone resources: all zones (or yours).');
-  say('  5. Copy the token, then either paste it at the prompt below or run:');
-  say(`       ${C.dim}export CLOUDFLARE_API_TOKEN="..."${C.reset}`);
-  say(`       ${C.dim}export CLOUDFLARE_ACCOUNT_ID="..."   # multiple accounts only${C.reset}`);
-  say(`       ${C.dim}bash install.sh${C.reset}`);
+  say('');
+  say(`  Token page: ${C.cyan}${TOKEN_URL}${C.reset}`);
+  say(`  ${C.dim}Disable auto-open with --no-browser or CV_NO_BROWSER=1.${C.reset}`);
   say('');
 }
 
@@ -220,7 +237,10 @@ function needsAccount(result) {
 async function requestToken() {
   if (!process.stdin.isTTY) {
     tokenHelp();
-    fail('This shell is non-interactive. Set CLOUDFLARE_API_TOKEN and rerun.');
+    if (!tokenFailureReported) {
+      fail('This shell is non-interactive. Set CLOUDFLARE_API_TOKEN and rerun.');
+      tokenFailureReported = true;
+    }
     return false;
   }
   tokenHelp();
@@ -253,6 +273,45 @@ function findWrangler() {
 }
 
 const WRANGLER = findWrangler();
+const TOKEN_URL = 'https://dash.cloudflare.com/profile/api-tokens';
+let noBrowser = false;
+let browserOpened = false;
+
+function commandExists(command) {
+  const probe = spawnSync(process.platform === 'win32' ? 'where' : 'which', [command], { stdio: 'ignore' });
+  return probe.status === 0;
+}
+
+function openBrowser(url) {
+  if (noBrowser || process.env.CV_NO_BROWSER) return false;
+  if (!process.stdin.isTTY) return false;
+
+  const candidates = [];
+  if (process.env.WSL_DISTRO_NAME) candidates.push(['wslview', [url]]);
+  if (process.platform === 'darwin') {
+    candidates.push(['open', [url]]);
+  } else if (process.platform === 'win32') {
+    candidates.push(['cmd', ['/c', 'start', '', url]]);
+  } else {
+    candidates.push(
+      ['xdg-open', [url]],
+      ['gio', ['open', url]],
+      ['sensible-browser', [url]],
+      ['x-www-browser', [url]],
+      ['python3', ['-m', 'webbrowser', url]]
+    );
+  }
+
+  for (const [command, args] of candidates) {
+    if (command !== 'cmd' && !commandExists(command)) continue;
+    try {
+      const child = spawn(command, args, { detached: true, stdio: 'ignore' });
+      child.unref();
+      return true;
+    } catch {}
+  }
+  return false;
+}
 
 function runWrangler(args, options = {}) {
   const result = spawnSync(WRANGLER.cmd, [...WRANGLER.prefix, ...args], {
@@ -322,7 +381,10 @@ async function ensureLogin() {
   }
   if (!process.stdin.isTTY) {
     tokenHelp();
-    fail('Not logged in to Cloudflare, and this shell is non-interactive. Set CLOUDFLARE_API_TOKEN.');
+    if (!tokenFailureReported) {
+      fail('Not logged in to Cloudflare, and this shell is non-interactive. Set CLOUDFLARE_API_TOKEN.');
+      tokenFailureReported = true;
+    }
     return false;
   }
   const ready = await requestToken();
@@ -348,6 +410,9 @@ async function ensureKv(desiredId) {
       ok(`Reusing KV namespace CV_KV (${existing.id})`);
       return existing.id;
     }
+  } else if (needsToken(list) || needsAccount(list)) {
+    // runWithTokenRetry() already printed the fix.
+    return '';
   }
 
   const created = await runWithTokenRetry(['kv', 'namespace', 'create', 'CV_KV']);
@@ -432,6 +497,7 @@ async function main() {
   const password = args.values.password || randomPassword();
   const saveSecrets = args.flags.has('save-secrets');
   const dryRun = args.flags.has('dry-run');
+  noBrowser = args.flags.has('no-browser');
 
   if (password.length < 12 || /[\r\n]/.test(password)) {
     fail('Password must be at least 12 characters and contain no newlines.');
