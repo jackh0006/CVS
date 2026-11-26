@@ -123,6 +123,23 @@ test('builds a published edge config and subscriptions', () => {
   assert.match(decoded, /^vless:\/\//);
 });
 
+test('normalizes and compiles a NAT64 prefix', () => {
+  const state = normalizeState(defaultState(ENV), ENV);
+  const node = defaultNode(state.settings, { nat64: '[2a02:898:146:64::]/96' });
+  assert.equal(node.nat64, '2a02:898:146:64::');
+  state.nodes.push(node);
+
+  const config = buildEdgeConfig(state);
+  const route = config.routes[node.transport.path];
+  assert.equal(route.nat64, '2a02:898:146:64::');
+  assert.equal(route.dohUrl, 'https://cloudflare-dns.com/dns-query');
+
+  const bad = defaultNode(state.settings, { nat64: 'not-a-prefix' });
+  const result = validateState({ ...state, nodes: [bad] }, ENV);
+  assert.equal(result.ok, false);
+  assert.ok(result.errors.some((e) => /NAT64 prefix/.test(e.message)));
+});
+
 test('validation catches unsafe or impossible combinations', () => {
   const state = normalizeState(defaultState(ENV), ENV);
 

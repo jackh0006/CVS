@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.0 — 2026-11-26
+
+- **Upstream fallback in the edge:** direct first, then a **proxy IP** (`raw`), then **NAT64**, with SOCKS5 and HTTP CONNECT support. The edge finally honors the panel's upstream settings.
+- **NAT64:** optional per-server prefix. Domains are resolved over DoH and mapped to IPv6; bracketed IPv6 literals are required by Workers and are handled correctly.
+- **Panel:** new “NAT64 prefix” field in the server editor; existing proxy-IP UI is now functional.
+- **Verified live through `104.24.1.229`:** proxy IP `204.11.2.93` → example.com 200, GitHub 200, Google 204; NAT64 `2602:fc59:b0:64::` → example.com 200, cloudflare.com 200, GitHub 200, Google 204.
+- **Requested prefix `2a02:898:146:64::` did not work:** the NAT64 gateway times out from Cloudflare Workers; mapping is correct. Use `2602:fc59:b0:64::` or `2602:fc59:11:64::` instead.
+- Added unit coverage for NAT64 normalization/validation/compilation.
+
 ## 1.2.0 — 2026-11-26
 
 - **Smart installer:** detects existing panels/edges from `.cv-install.json` and the Cloudflare account, health-checks each, and offers keep / new edge / add panel / replace panel / fresh install. Picks a health-based default and supports `--yes`.

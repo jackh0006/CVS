@@ -415,6 +415,11 @@ function renderNodeEditor() {
             <select name="upstreamId"><option value="">No proxy IP (direct)</option>${upstreams}</select>
             <span class="help">If a website fails with “proxy request failed”, add a proxy IP below and select it. A public proxy IP can see your traffic.</span>
           </label>
+
+          <label class="field full"><span>NAT64 prefix (optional — fallback for IPv4-only destinations)</span>
+            <input type="text" name="nat64" value="${esc(n.nat64 || '')}" class="mono" placeholder="2a02:898:146:64::">
+            <span class="help">Only used if the direct connection fails. Use a public /96 prefix such as <span class="mono">2a02:898:146:64::</span>. NAT64 is slower but can reach some IPv4-only sites. Leave empty for normal mode.</span>
+          </label>
         </div>
 
         <details class="panel" style="margin:14px 0 0;background:var(--panel-2)">
@@ -895,6 +900,7 @@ function parseNodeForm(form) {
     },
     auth: { uuids: parseList(fd.get('uuids')) },
     upstreamId: String(fd.get('upstreamId') || ''),
+    nat64: String(fd.get('nat64') || '').trim(),
     destPorts: parseList(fd.get('destPorts')).map(Number).filter((p) => Number.isInteger(p)),
     allowCf: fd.get('allowCf') === 'on',
     notes: String(fd.get('notes') || ''),

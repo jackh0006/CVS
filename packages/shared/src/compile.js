@@ -336,6 +336,8 @@ export function buildEdgeConfig(state, at = Date.now()) {
       name: node.name,
       uuids: [...node.auth.uuids],
       upstream: resolveUpstream(state, node),
+      nat64: node.nat64 || '',
+      dohUrl: state.settings.dohUrl || 'https://cloudflare-dns.com/dns-query',
       destPorts: Array.isArray(node.destPorts) ? [...node.destPorts] : [],
       allowCf: Boolean(node.allowCf || state.settings.allowCfDest),
       maxHeaderBytes: state.settings.maxHeaderBytes || 4096,

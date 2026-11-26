@@ -292,6 +292,24 @@ If UDP-only apps (calls, games, some streaming) still fail, they need a UDP-capa
 
 ---
 
+## Proxy IP and NAT64 fallback (Cloudflare-hosted sites)
+
+A Worker cannot open TCP to Cloudflare-hosted destinations. The edge now supports three fallback paths, tried in order:
+
+1. **Direct** connection (normal sites).
+2. **Proxy IP** (`IPs & proxies → type Raw`), e.g. `204.11.2.93:443`. Used only when direct fails. The proxy IP sees the TLS SNI, so use one you trust.
+3. **NAT64 prefix** (server editor → NAT64 prefix), e.g. `2602:fc59:b0:64::`. The edge resolves the destination's IPv4 over DoH and connects through the public NAT64 gateway. Slower, and some gateways restrict traffic.
+
+Verified through the clean IP `104.24.1.229`:
+
+| Path | example.com | cloudflare.com | GitHub | Google 204 |
+|---|---|---|---|---|
+| Proxy IP `204.11.2.93` | 200 | — | 200 | 204 |
+| NAT64 `2602:fc59:b0:64::` | 200 | 200 | 200 | 204 |
+| NAT64 `2a02:898:146:64::` | fails (gateway timeout) | fails | direct only | direct only |
+
+SOCKS5 and HTTP CONNECT upstreams are also supported. Set them under **IPs & proxies**, then select one in the server. These are optional; normal sites still go direct.
+
 ## Custom domain + ECH (recommended for stealth)
 
 1. Add your domain as a **zone** in Cloudflare (Free plan is fine).

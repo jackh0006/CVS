@@ -3,7 +3,7 @@
  * No runtime dependencies; runs in Workers and Node 18+.
  */
 
-import { isIpLiteral, isValidHostname } from './cf-ranges.js';
+import { isIPv6, isIpLiteral, isValidHostname } from './cf-ranges.js';
 import { isValidUuid } from './vless.js';
 
 export const STATE_VERSION = 1;
@@ -13,6 +13,11 @@ export const UPSTREAM_TYPES = ['socks5', 'http', 'raw'];
 export const TLS_PORTS = [443, 8443, 2053, 2083, 2087, 2096];
 export const HTTP_PORTS = [80, 8080, 8880, 2052, 2082, 2086, 2095];
 export const ALL_PROXY_PORTS = [...TLS_PORTS, ...HTTP_PORTS];
+
+function normalizeNat64(value) {
+  if (typeof value !== 'string') return '';
+  return value.trim().replace(/\/\d{1,3}$/, '').replace(/^\[|\]$/g, '');
+}
 
 export const DEFAULT_COVER_HTML = `<!doctype html>
 <html lang="en">
@@ -126,6 +131,7 @@ export function defaultNode(settings, overrides = {}) {
     },
     auth: { uuids: [uuid] },
     upstreamId: '',
+    nat64: '',
     destPorts: [],
     allowCf: false,
     notes: '',
@@ -173,6 +179,7 @@ export function normalizeNode(node) {
         : []
     },
     upstreamId: typeof source.upstreamId === 'string' ? source.upstreamId : '',
+    nat64: normalizeNat64(source.nat64),
     destPorts: Array.isArray(source.destPorts)
       ? source.destPorts.map((x) => Number(x)).filter((x) => Number.isInteger(x) && x > 0 && x < 65536)
       : [],
@@ -364,6 +371,9 @@ export function validateState(input, env = {}) {
 
     if (node.upstreamId && !state.upstreams.some((u) => u.id === node.upstreamId)) {
       err(errors, where, 'Selected upstream does not exist.');
+    }
+    if (node.nat64 && !isIPv6(node.nat64)) {
+      err(errors, where, 'NAT64 prefix must be an IPv6 prefix such as 2a02:898:146:64::.');
     }
     for (const p of node.destPorts) {
       if (p === 25) err(errors, where, 'Port 25 is blocked.');
