@@ -1,6 +1,5 @@
 import { loadConfig } from './config.js';
 import { handleVless } from './relay.js';
-import { subscriptionBody } from '../../../packages/shared/src/compile.js';
 
 const HTML_HEADERS = {
   'content-type': 'text/html; charset=utf-8',
@@ -27,6 +26,14 @@ function decodeEarlyData(value) {
   }
 }
 
+function subscriptionBody(sub, format) {
+  if (format === 'clash') return { body: sub.clash || '', type: 'text/yaml; charset=utf-8' };
+  if (format === 'singbox' || format === 'sing-box') return { body: sub.singbox || '', type: 'application/json; charset=utf-8' };
+  if (format === 'xray') return { body: sub.xray || '', type: 'application/json; charset=utf-8' };
+  if (format === 'raw' || format === 'vless') return { body: (sub.vless || []).join('\n') + '\n', type: 'text/plain; charset=utf-8' };
+  return { body: (sub.base64 || '') + '\n', type: 'text/plain; charset=utf-8' };
+}
+
 function notFound(config) {
   return new Response(config?.settings?.notFoundHtml || NOT_FOUND_FALLBACK, {
     status: 404,
@@ -45,16 +52,20 @@ export default {
     const upgrade = (request.headers.get('upgrade') || '').toLowerCase();
 
     if (upgrade === 'websocket') {
-      const route = config.routes?.[url.pathname];
-      if (!route) return notFound(config);
+      try {
+        const route = config.routes?.[url.pathname];
+        if (!route) return notFound(config);
 
-      const pair = new WebSocketPair();
-      const [client, server] = Object.values(pair);
-      server.accept();
-      handleVless(server, route, decodeEarlyData(request.headers.get('sec-websocket-protocol'))).catch(() => {
-        try { server.close(1011); } catch {}
-      });
-      return new Response(null, { status: 101, webSocket: client });
+        const pair = new WebSocketPair();
+        const [client, server] = Object.values(pair);
+        server.accept();
+        handleVless(server, route, decodeEarlyData(request.headers.get('sec-websocket-protocol'))).catch(() => {
+          try { server.close(1011); } catch {}
+        });
+        return new Response(null, { status: 101, webSocket: client });
+      } catch {
+        return new Response('WebSocket error', { status: 500 });
+      }
     }
 
     if (request.method === 'GET' && url.pathname.startsWith('/sub/')) {

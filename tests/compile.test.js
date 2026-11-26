@@ -39,7 +39,7 @@ test('builds a standard V2rayNG VLESS link', () => {
   assert.match(link, /host=edge-abc\.user\.workers\.dev/);
   assert.match(link, /path=%2Fapi%2Flive%3Fed%3D2048/);
   assert.match(link, /fp=chrome/);
-  assert.match(link, /alpn=h2%2Chttp%2F1\.1/);
+  assert.match(link, /alpn=http%2F1\.1/);
   assert.match(link, /#EU%20stealth$/);
 });
 
@@ -53,7 +53,7 @@ test('brackets IPv6 addresses and emits ECH', () => {
       echConfig: 'AEn+DQBFKwAgACAB',
       sni: 'cdn.example.com',
       host: 'cdn.example.com',
-      alpn: ['h2', 'http/1.1'],
+      alpn: ['http/1.1'],
       fingerprint: 'chrome',
       fragment: false
     }
@@ -129,7 +129,7 @@ test('validation catches unsafe or impossible combinations', () => {
   const echOnWorkersDev = defaultNode(state.settings, {
     security: {
       tls: true, ech: true, echConfig: '', sni: '', host: '',
-      alpn: ['h2', 'http/1.1'], fingerprint: 'chrome', fragment: false
+      alpn: ['http/1.1'], fingerprint: 'chrome', fragment: false
     }
   });
   let result = validateState({ ...state, nodes: [echOnWorkersDev] }, ENV);

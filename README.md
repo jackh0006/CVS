@@ -252,14 +252,14 @@ If you import a single link, these are the values it encodes:
 | TLS | on |
 | SNI | a hostname Cloudflare serves (never a bare IP) |
 | Host | same as SNI |
-| ALPN | `h2,http/1.1` |
+| ALPN | `http/1.1` |
 | Fingerprint | `chrome` |
 | Allow insecure | off |
 
 Example:
 
 ```
-vless://UUID@edge-host.workers.dev:443?encryption=none&security=tls&sni=edge-host.workers.dev&fp=chrome&alpn=h2%2Chttp%2F1.1&type=ws&host=edge-host.workers.dev&path=%2Fapi%2Flive%3Fed%3D2048#Node
+vless://UUID@edge-host.workers.dev:443?encryption=none&security=tls&sni=edge-host.workers.dev&fp=chrome&alpn=http%2F1.1&type=ws&host=edge-host.workers.dev&path=%2Fapi%2Flive%3Fed%3D2048#Node
 ```
 
 When the address is an IP, **SNI and Host must remain the domain Cloudflare serves**. A bare IP in SNI produces Cloudflare errors 1003/1016/525.

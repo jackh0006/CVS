@@ -115,7 +115,7 @@ function blankNode() {
       echConfig: '',
       sni: '',
       host: '',
-      alpn: [...(S.settings.defaultAlpn || ['h2', 'http/1.1'])],
+      alpn: [...(S.settings.defaultAlpn || ['http/1.1'])],
       fingerprint: S.settings.defaultFingerprint || 'chrome',
       fragment: false
     },

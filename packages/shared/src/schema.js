@@ -88,7 +88,7 @@ export function defaultSettings(env = {}) {
     panelTitle: 'CV',
     edgeHost: typeof env.EDGE_HOST === 'string' ? env.EDGE_HOST : '',
     defaultFingerprint: 'chrome',
-    defaultAlpn: ['h2', 'http/1.1'],
+    defaultAlpn: ['http/1.1'],
     defaultEarlyData: 2048,
     coverEnabled: true,
     coverHtml: DEFAULT_COVER_HTML,
@@ -120,7 +120,7 @@ export function defaultNode(settings, overrides = {}) {
       echConfig: '',
       sni: '',
       host: '',
-      alpn: [...(settings.defaultAlpn || ['h2', 'http/1.1'])],
+      alpn: [...(settings.defaultAlpn || ['http/1.1'])],
       fingerprint: settings.defaultFingerprint || 'chrome',
       fragment: false
     },
@@ -141,7 +141,7 @@ export function normalizeNode(node) {
   const auth = source.auth && typeof source.auth === 'object' ? source.auth : {};
   const alpn = Array.isArray(security.alpn) && security.alpn.length
     ? security.alpn.filter((x) => typeof x === 'string')
-    : ['h2', 'http/1.1'];
+    : ['http/1.1'];
   return {
     id: typeof source.id === 'string' ? source.id : newId('node'),
     name: typeof source.name === 'string' ? source.name : 'Node',
@@ -163,7 +163,7 @@ export function normalizeNode(node) {
       echConfig: typeof security.echConfig === 'string' ? security.echConfig.trim() : '',
       sni: typeof security.sni === 'string' ? security.sni.trim() : '',
       host: typeof security.host === 'string' ? security.host.trim() : '',
-      alpn: alpn.length ? alpn : ['h2', 'http/1.1'],
+      alpn: alpn.length ? alpn : ['http/1.1'],
       fingerprint: typeof security.fingerprint === 'string' && security.fingerprint ? security.fingerprint : 'chrome',
       fragment: Boolean(security.fragment)
     },
@@ -205,7 +205,7 @@ export function normalizeState(input, env = {}) {
   const settings = { ...base.settings, ...(state.settings || {}) };
   settings.defaultAlpn = Array.isArray(settings.defaultAlpn) && settings.defaultAlpn.length
     ? settings.defaultAlpn.filter((x) => typeof x === 'string')
-    : ['h2', 'http/1.1'];
+    : ['http/1.1'];
   settings.blockPorts = Array.isArray(settings.blockPorts)
     ? settings.blockPorts.map((x) => Number(x)).filter((x) => Number.isInteger(x) && x > 0 && x < 65536)
     : [25];

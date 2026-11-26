@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.1 — 2026-11-26
+
+- **Fix the 1101 relay failure:** the edge hot path is now fully self-contained (no shared parser import). The Worker no longer gets disabled after a VLESS session.
+- **Fix V2rayNG/Xray compatibility:** ALPN is now `http/1.1` only. `h2,http/1.1` negotiates HTTP/2 in some clients and breaks the WebSocket upgrade.
+- Verified with the clean IP `104.24.1.229`: GitHub 200, Google 204, edge stays alive.
+- Updated existing panel state/subscriptions to the healthy edge and ALPN.
+- Cloudflare-hosted destinations still need an upstream relay (not active in this hotfix); use a VPS/relay for those.
+
+
 ## 1.1.0 — 2026-11-26
 
 ### Panel — x-ui-style guided flow
