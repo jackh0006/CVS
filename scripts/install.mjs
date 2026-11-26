@@ -16,6 +16,14 @@ import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+// Piping the installer into `head`/`less` should exit quietly, not throw EPIPE.
+for (const stream of [process.stdout, process.stderr]) {
+  stream.on('error', (error) => {
+    if (error.code === 'EPIPE') process.exit(0);
+    throw error;
+  });
+}
+
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const EDGE_DIR = join(ROOT, 'apps', 'edge');
 const PANEL_DIR = join(ROOT, 'apps', 'panel');

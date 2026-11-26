@@ -23,6 +23,14 @@ cd CV
 bash install.sh
 ```
 
+Already have the folder? Skip the clone:
+
+```bash
+cd CV
+git pull
+bash install.sh
+```
+
 The installer creates the KV namespace, deploys both Workers, sets the panel password, and prints your **panel link**:
 
 ```

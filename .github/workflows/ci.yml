@@ -24,6 +24,9 @@ jobs:
       - name: Syntax checks
         run: npm run check
 
+      - name: Installer smoke test
+        run: bash install.sh --dry-run
+
       - name: Bundle the edge Worker
         run: |
           sed \

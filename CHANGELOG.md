@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.1 — 2026-11-26
+
+- Fix `install.sh` resolving the parent directory when run as `bash install.sh` from the repository root.
+- Resolve the installer path from `BASH_SOURCE` so it works from any current directory.
+- Add an installer smoke test to CI.
+- Exit quietly on `EPIPE` when installer output is piped.
+
 ## 1.0.0 — 2026-11-26
 
 Initial release.
