@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.1.0 — 2026-11-26
+
+### Panel — x-ui-style guided flow
+
+- **Home → Create my server**: creates a server, a personal user/subscription, publishes it, and opens the link page.
+- **Your V2rayNG link**: big subscription link, single `vless://` link, copy buttons, and a local QR code.
+- **Easy setup** card with plain-language fields:
+  - “Where should V2rayNG connect?” (Automatic / domain / Cloudflare IP)
+  - auto-filled **camouflage domain** (SNI/Host stays the Worker/domain when using an IP)
+  - saved Cloudflare IP picker
+  - inline **Add a new proxy IP** form
+- Pasting a Cloudflare IP in a server saves it to **My Cloudflare IPs** automatically.
+- **IPs & proxies** page renamed/reordered with plain explanations:
+  - Cloudflare IPs (clean IPs)
+  - Proxy IPs (upstream relays)
+  - My domains (ECH)
+- Advanced settings collapsed under one disclosure.
+- Fixed default selections for proxy type and ECH.
+- Added a favicon and the MIT-licensed `qrcode-generator` (local only; no network).
+
+### Quick start
+
+- README now uses the tested sequence: `npx wrangler@4.70.0 login` → `bash install.sh`.
+
 ## 1.0.4 — 2026-11-26
 
 - Pressing **Enter** at the token prompt now runs browser login directly and retries the operation. No API token or permission selection is required.

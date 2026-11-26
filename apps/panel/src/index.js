@@ -356,6 +356,12 @@ export default {
     if (rest === '/app.js') {
       return serveAsset(env, request, '/app.js', 'text/javascript; charset=utf-8');
     }
+    if (rest === '/vendor/qrcode.js') {
+      return serveAsset(env, request, '/vendor/qrcode.js', 'text/javascript; charset=utf-8');
+    }
+    if (rest === '/favicon.svg') {
+      return serveAsset(env, request, '/favicon.svg', 'image/svg+xml');
+    }
     if (rest === '/favicon.ico') {
       return new Response(null, { status: 204, headers: BASE_HEADERS });
     }

@@ -20,16 +20,21 @@ The panel is the **control plane**. The edge Worker is the **data plane**. They 
 ```bash
 git clone https://github.com/jackh0006/CV.git
 cd CV
+npx wrangler@4.70.0 login
 bash install.sh
 ```
 
 Already have the folder? Skip the clone:
 
 ```bash
-cd CV
+cd /home/mhh06/CV
+git fetch --tags
 git pull
+npx wrangler@4.70.0 login
 bash install.sh
 ```
+
+If `login` says you are already logged in, that is fine — continue. If the installer asks for a token, press **Enter** to use browser login.
 
 The installer creates the KV namespace, deploys both Workers, sets the panel password, and prints your **panel link**:
 
@@ -47,12 +52,32 @@ Edge host
 Then:
 
 1. Open the panel link and sign in.
-2. **Nodes → New node** → keep `workers.dev / edge host`, port `443`, TLS on.
-3. **Users → New user** → copy the V2rayNG subscription URL.
-4. **Publish**.
+2. Click **Create my server**.
+3. The panel creates the server, the user, publishes it, and opens **Your V2rayNG link**.
+4. Copy the subscription link, or scan the QR code.
 5. In V2rayNG: **Subscription settings → + → paste → Update**.
 
-That is the whole loop. Add a domain + ECH later for stealth.
+That is the whole loop. No manual node/user/publish steps.
+
+---
+
+## Where do I put Cloudflare IPs and proxy IPs?
+
+Open **IPs & proxies** in the panel. None of these are required for a working server.
+
+| What | Where it goes | What it does |
+|---|---|---|
+| **Cloudflare IPs** (clean IPs) | **IPs & proxies → Cloudflare IPs** | The app connects to this IP instead of the Worker hostname. In a server choose **“A Cloudflare IP from my list”**. The **camouflage domain stays the Worker/domain** — that is correct. |
+| **Proxy IPs** (upstream relays) | **IPs & proxies → Proxy IPs** | Only for websites that are themselves hosted on Cloudflare. If a site fails with `proxy request failed`, add a SOCKS5/HTTP relay and select it in the server. |
+| **Your domain** | **IPs & proxies → My domains** | Required only for ECH. Attach it to the edge Worker in Cloudflare first, then click **Fetch ECH**. |
+
+In the server editor, the **Easy setup** card has:
+- **Where should V2rayNG connect?** — Automatic, my domain, or a Cloudflare IP.
+- **Camouflage domain** — auto-filled; if you connect to an IP, keep this as the Worker/domain.
+- **Proxy IP** — optional, with an “Add a new proxy IP” form right there.
+- **Save & see V2rayNG link** — saves, publishes, and opens the link page with the exact link and QR.
+
+If you paste a Cloudflare IP into a server, it is saved to **My Cloudflare IPs** automatically.
 
 ---
 
@@ -60,11 +85,18 @@ That is the whole loop. Add a domain + ECH later for stealth.
 
 - **VLESS + WebSocket + TLS** links that import directly into V2rayNG.
 - **Subscriptions** in four formats: base64 VLESS list, Clash Meta YAML, sing-box JSON, Xray JSON.
-- **Panel** for nodes, users, domains, clean-IP pools, upstream relays, cover site, audit log, backups.
+- **x-ui-style panel**: one-click **Create my server**, big V2rayNG link page with QR, users, IPs & proxies, domains, cover site, audit, backups.
+- **Guided server editor**: plain-language “Where should V2rayNG connect?”, auto-filled camouflage domain, inline Cloudflare IP picker and proxy-IP form.
 - **ECH** support for custom domains (Cloudflare enables ECH by default on Free zones).
 - **Stealth options**: custom domain, ECH, uTLS fingerprint, early data, Fragment hint, IPv4/IPv6 addresses, alternative ports, cover website, secret panel path.
 - **Policy controls**: block ports, destination-port allowlists, private/Cloudflare IP guards, optional SOCKS5 / HTTP CONNECT / raw upstream.
 - **One-command installer** that creates the KV namespace, deploys both Workers, sets secrets, and prints the panel URL.
+
+## Panel preview
+
+| Easy server setup | Cloudflare IPs & proxy IPs |
+|---|---|
+| <img src="docs/assets/panel-editor.png" alt="Guided server editor" width="100%"> | <img src="docs/assets/panel-ips.png" alt="IPs and proxies page" width="100%"> |
 
 ---
 
@@ -184,23 +216,23 @@ Re-running the installer reuses the KV namespace, Worker names, and panel path; 
 
 ## First run in the panel
 
+**The one-click route:**
+
 1. Open the printed panel URL and sign in.
-2. **Settings → Edge host** should already be filled. If not, paste the edge hostname (without `https://`).
-3. **Nodes → New node**
-   - Address mode: `workers.dev / edge host` for the quickest start.
-   - Path: a private route such as `/api/live` (not `/`, `/sub/`, or `/_cv`).
-   - Port: `443`.
-   - TLS: on. ECH: off until you add a custom domain.
-   - UUID: keep the generated one.
-   - Click **Preview clients** to inspect the exact `vless://`, Clash, sing-box, and Xray outputs.
-   - Save.
-4. **Users → New user**
-   - Save, then copy the **V2rayNG / v2rayN (base64)** subscription URL.
-5. **Publish** (top-right). The edge picks up the config within ~30 seconds.
-6. In **V2rayNG**:
-   - Subscription settings → `+` → paste the URL → Update.
-   - Or import a single `vless://` link from the node preview.
-7. Test. If a site behind Cloudflare fails, add an upstream relay and assign it to the node.
+2. **Setup → Edge host** should already be filled. If not, paste the edge hostname (without `https://`).
+3. On **Home**, click **Create my server**.
+4. The panel creates the server and a personal subscription, publishes it, and opens **Your V2rayNG link**.
+5. Copy the subscription link, or scan the QR code.
+6. In **V2rayNG**: **Subscription settings → + → paste → Update**.
+7. Connect. If a site fails with `proxy request failed`, open **IPs & proxies**, add a proxy IP, and select it in the server.
+
+**The manual route:** **Servers → New server**. The Easy setup card asks only:
+- **Where should V2rayNG connect?** Automatic, my domain, or a Cloudflare IP.
+- **Camouflage domain** — auto-filled; keep it as the Worker/domain even when connecting to an IP.
+- **Proxy IP** — optional, with an inline “Add a new proxy IP” form.
+- **Save & see V2rayNG link** — saves, publishes, and opens the link page with the exact link and QR.
+
+The edge picks up published changes within ~30 seconds.
 
 ---
 
@@ -237,14 +269,14 @@ When the address is an IP, **SNI and Host must remain the domain Cloudflare serv
 ## Custom domain + ECH (recommended for stealth)
 
 1. Add your domain as a **zone** in Cloudflare (Free plan is fine).
-2. In the panel: **Addresses → Domains → Add domain** (e.g. `cdn.example.com`).
+2. In the panel: **IPs & proxies → My domains → Save domain** (e.g. `cdn.example.com`).
 3. Click **Fetch ECH**. The panel reads the HTTPS DNS record via DoH and stores the `ech=` value.
-4. Edit the node:
-   - Address mode: **Custom domain on Cloudflare**.
+4. Edit the server:
+   - **Where should V2rayNG connect?** → **My own domain**.
    - Address value: `cdn.example.com`.
-   - SNI / Host: `cdn.example.com`.
-   - ECH: on.
-5. Publish.
+   - Camouflage domain: `cdn.example.com` (auto-filled).
+   - Advanced → ECH: on.
+5. Changes save and publish automatically.
 6. In the client, enable **DoH** (otherwise the DNS lookup leaks the domain). If the client supports ECH, the outer SNI becomes `cloudflare-ech.com`; otherwise it falls back to your domain.
 7. Point the domain at the edge Worker:
    - Workers & Pages → your edge Worker → Settings → Domains & Routes → Add custom domain.
@@ -377,4 +409,4 @@ The panel and edge can share local KV state with `--persist-to /tmp/cv-state`.
 
 You are responsible for complying with Cloudflare's terms and your local law. This project is for private, low-volume use. Do not use it for spam, attacks, fraud, or resale. Cloudflare can suspend the account; keep a separate account and a rollback plan.
 
-MIT licensed. See `LICENSE`.
+MIT licensed. See `LICENSE`. The panel vendors the MIT-licensed `qrcode-generator`; see `THIRD_PARTY.md`.

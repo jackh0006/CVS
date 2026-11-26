@@ -1,6 +1,6 @@
 const BASE = location.pathname.replace(/\/index\.html$/, '').replace(/\/+$/, '');
 const root = document.getElementById('app');
-const app = { S: null, META: null, view: 'dashboard', edit: null, dirty: false };
+const app = { S: null, META: null, view: 'dashboard', edit: null, dirty: false, linkNodeId: null, linkArtifacts: null, linkWarnings: [] };
 
 const ICONS = {
   grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
@@ -162,21 +162,40 @@ function badge(text, kind = '') {
   return `<span class="badge ${kind}">${esc(text)}</span>`;
 }
 
+function qrSvg(text) {
+  try {
+    const lib = window.qrcode;
+    if (typeof lib !== 'function' || !text) return '';
+    const qr = lib(0, 'M');
+    qr.addData(text);
+    qr.make();
+    return `<div class="qr" aria-label="QR code">${qr.createSvgTag(4, 4)}</div>`;
+  } catch {
+    return '';
+  }
+}
+
 function pageTitle() {
-  if (app.view === 'node') return app.edit && app.edit.name ? app.edit.name : 'New node';
+  if (app.view === 'node') return app.edit && app.edit.name ? app.edit.name : 'New server';
+  if (app.view === 'link') {
+    const node = app.S.nodes.find((n) => n.id === app.linkNodeId);
+    return node ? `Link — ${node.name}` : 'Your V2rayNG link';
+  }
   if (app.view === 'user') return app.edit && app.edit.name ? app.edit.name : 'New user';
   return ({
-    dashboard: 'Dashboard',
-    nodes: 'Nodes',
+    dashboard: 'Home',
+    nodes: 'Servers',
     users: 'Users & subscriptions',
-    addresses: 'Addresses & relays',
-    settings: 'Settings',
-    audit: 'Audit log'
+    addresses: 'IPs & proxies',
+    settings: 'Setup',
+    audit: 'History'
   })[app.view] || 'Console';
 }
 
 function navItem(view, label, iconName, count) {
-  const active = app.view === view || (view === 'nodes' && app.view === 'node') || (view === 'users' && app.view === 'user');
+  const active = app.view === view
+    || (view === 'nodes' && (app.view === 'node' || app.view === 'link'))
+    || (view === 'users' && app.view === 'user');
   return `<button type="button" class="nav-item${active ? ' active' : ''}" data-nav="${view}">
     ${icon(iconName)}<span>${esc(label)}</span>${count != null ? `<span class="count">${count}</span>` : ''}
   </button>`;
@@ -202,12 +221,12 @@ function render() {
         <div><div class="brand-name">${esc(S.settings.panelTitle || 'CV')}</div><div class="brand-sub">Control plane</div></div>
       </div>
       <nav class="nav">
-        ${navItem('dashboard', 'Dashboard', 'grid')}
-        ${navItem('nodes', 'Nodes', 'server', S.nodes.length)}
+        ${navItem('dashboard', 'Home', 'grid')}
+        ${navItem('nodes', 'Servers', 'server', S.nodes.length)}
         ${navItem('users', 'Users', 'users', S.users.length)}
-        ${navItem('addresses', 'Addresses', 'globe', S.domains.length + S.ipPools.length + S.upstreams.length)}
-        ${navItem('settings', 'Settings', 'sliders')}
-        ${navItem('audit', 'Audit log', 'list')}
+        ${navItem('addresses', 'IPs & proxies', 'globe', S.domains.length + S.ipPools.length + S.upstreams.length)}
+        ${navItem('settings', 'Setup', 'sliders')}
+        ${navItem('audit', 'History', 'list')}
       </nav>
       <div class="sidebar-foot">
         <span class="dot"></span>${unpublished ? 'Changes not published' : published ? `Published ${esc(fmt(published))}` : 'Not published yet'}
@@ -232,6 +251,7 @@ function page() {
     case 'dashboard': return renderDashboard();
     case 'nodes': return renderNodes();
     case 'node': return renderNodeEditor();
+    case 'link': return renderLink();
     case 'users': return renderUsers();
     case 'user': return renderUserEditor();
     case 'addresses': return renderAddresses();
@@ -245,66 +265,91 @@ function renderDashboard() {
   const S = app.S;
   const enabled = S.nodes.filter((n) => n.enabled).length;
   const edgeHost = S.settings.edgeHost;
-  const hasDomain = S.domains.length > 0;
-  const steps = [
-    [Boolean(edgeHost), 'Set the edge host in Settings', 'The hostname of your deployed edge Worker.'],
-    [S.nodes.length > 0, 'Create at least one node', 'A path, UUID, and transport for V2rayNG.'],
-    [S.users.length > 0, 'Create a subscription user', 'A private token that V2rayNG can update from.'],
-    [Boolean(S.lastPublishedAt), 'Publish', 'Writes the compiled config to the edge KV.'],
-    [hasDomain, 'Add a custom domain', 'Required for ECH and the best stealth.']
-  ];
+  const ready = Boolean(edgeHost);
+
   return `
+    <div class="panel hero">
+      <div>
+        <div class="eyebrow">Start here</div>
+        <h2>One click: create a server and get your V2rayNG link</h2>
+        <p>${ready
+          ? 'We will create a server, a personal subscription, publish it, and show you a link to paste into V2rayNG.'
+          : 'First set the edge host. It is printed by the installer, or you can paste it in Setup.'}</p>
+      </div>
+      ${ready
+        ? `<button type="button" class="btn primary" data-action="quick-create">${icon('zap', 16)} Create my server</button>`
+        : `<button type="button" class="btn primary" data-nav="settings">${icon('sliders', 16)} Set up edge host</button>`}
+    </div>
+
+    <div class="panel">
+      <div class="panel-head"><h2>How it works</h2><span class="spacer"></span><span class="faint">No networking knowledge needed</span></div>
+      <div class="steps">
+        <div class="step"><div class="n">1</div><h3>Create</h3><p>Click “Create my server”. We choose a safe path, UUID, TLS, and port 443 for you.</p></div>
+        <div class="step"><div class="n">2</div><h3>Copy the link</h3><p>A ready subscription link and QR code appear. Tap copy.</p></div>
+        <div class="step"><div class="n">3</div><h3>Paste into V2rayNG</h3><p>Subscription → + → paste → Update. Then connect and browse.</p></div>
+      </div>
+    </div>
+
     <div class="cards">
-      <div class="stat"><div class="label">${icon('server', 15)} Nodes</div><div class="value">${enabled}<span class="faint" style="font-size:14px"> / ${S.nodes.length}</span></div><div class="hint">enabled / total</div></div>
-      <div class="stat"><div class="label">${icon('users', 15)} Users</div><div class="value">${S.users.filter((u) => u.enabled).length}<span class="faint" style="font-size:14px"> / ${S.users.length}</span></div><div class="hint">active subscriptions</div></div>
-      <div class="stat"><div class="label">${icon('globe', 15)} Addresses</div><div class="value">${S.domains.length + S.ipPools.length + S.upstreams.length}</div><div class="hint">${S.domains.length} domains · ${S.ipPools.length} pools · ${S.upstreams.length} relays</div></div>
+      <div class="stat"><div class="label">${icon('server', 15)} Servers</div><div class="value">${enabled}<span class="faint" style="font-size:14px"> / ${S.nodes.length}</span></div><div class="hint">enabled / total</div></div>
+      <div class="stat"><div class="label">${icon('users', 15)} Users</div><div class="value">${S.users.filter((u) => u.enabled).length}<span class="faint" style="font-size:14px"> / ${S.users.length}</span></div><div class="hint">personal subscriptions</div></div>
+      <div class="stat"><div class="label">${icon('globe', 15)} IPs & proxies</div><div class="value">${S.ipPools.reduce((n, p) => n + p.addresses.length, 0)}<span class="faint" style="font-size:14px"> IPs</span></div><div class="hint">${S.upstreams.length} proxy IPs · ${S.domains.length} domains</div></div>
       <div class="stat"><div class="label">${icon('zap', 15)} Published</div><div class="value">${app.META.routeCount || 0}</div><div class="hint">${app.META.subCount || 0} subscriptions</div></div>
     </div>
 
     <div class="panel">
-      <div class="panel-head"><h2>Deployment</h2><span class="spacer"></span>${badge(S.lastPublishedAt ? 'Live' : 'Not published', S.lastPublishedAt ? 'ok' : 'warn')}</div>
-      <div class="kv"><span class="k">Edge host</span><span class="v mono">${esc(edgeHost || 'not set')}</span></div>
-      <div class="kv"><span class="k">Panel path</span><span class="v mono">${esc(app.META.panelPath)}</span></div>
+      <div class="panel-head"><h2>Connection</h2><span class="spacer"></span>${badge(S.lastPublishedAt ? 'Live' : 'Not published', S.lastPublishedAt ? 'ok' : 'warn')}</div>
+      <div class="kv"><span class="k">Worker address</span><span class="v mono">${esc(edgeHost || 'not set — run the installer')}</span></div>
+      <div class="kv"><span class="k">Panel address</span><span class="v mono">${esc(app.META.panelPath)}</span></div>
       <div class="kv"><span class="k">Last publish</span><span class="v">${esc(fmt(S.lastPublishedAt))}</span></div>
-      <div class="kv"><span class="k">Published routes</span><span class="v">${app.META.routeCount || 0}</span></div>
-      <div class="kv"><span class="k">Subscriptions</span><span class="v">${app.META.subCount || 0}</span></div>
+      ${app.dirty || (S.lastPublishedAt && (app.META.publishedRev || 0) < S.rev) ? '<div class="notice warn">You have changes that are not published. Click Publish.</div>' : ''}
     </div>
 
     <div class="panel">
-      <div class="panel-head"><h2>Setup checklist</h2></div>
-      <ol class="checklist">
-        ${steps.map(([done, text, hint]) => `<li class="${done ? 'done' : ''}">${done ? '✓ ' : ''}${esc(text)} <span class="faint">— ${esc(hint)}</span></li>`).join('')}
-      </ol>
+      <div class="panel-head"><h2>Where do I put Cloudflare IPs and proxy IPs?</h2></div>
+      <div class="notice info">
+        <b>Cloudflare IPs are optional.</b> Put clean IPs in <b>IPs & proxies</b>. Then in a server choose <b>“A Cloudflare IP from my list”</b>. The app connects to the IP, but the camouflage domain stays your Worker/domain. That is normal and correct.
+      </div>
+      <div class="notice info" style="margin-top:10px">
+        <b>Proxy IPs are only for websites behind Cloudflare.</b> Add a SOCKS5/HTTP proxy IP in <b>IPs & proxies</b>. Then choose it in the server. A public proxy sees your plaintext; use your own.
+      </div>
+      <div class="notice" style="margin-top:10px">
+        <b>No clean IP yet?</b> Leave the server on “Automatic — Worker address”. It works without any IPs.
+      </div>
     </div>
 
     <div class="panel warn">
-      <div class="panel-head"><h2>${icon('shield', 16)} Stealth notes</h2></div>
-      <p style="margin:0 0 10px">ECH is the strongest ISP/DPI protection, but it requires a custom domain on Cloudflare. A <span class="mono">workers.dev</span> node cannot use ECH. If your ISP blocks Cloudflare ranges entirely, no client-side setting can fix it.</p>
-      <p style="margin:0">This is a TCP relay: no UDP, no QUIC, no WireGuard. That means no Telegram calls and no game traffic. HTTPS content remains end-to-end encrypted to the destination; Cloudflare still sees metadata and the VLESS header.</p>
+      <div class="panel-head"><h2>${icon('shield', 16)} What this can and cannot do</h2></div>
+      <p style="margin:0 0 8px">TCP only. No UDP, QUIC, WireGuard, Telegram calls, or games. HTTPS content stays encrypted to the destination; Cloudflare sees metadata.</p>
+      <p style="margin:0">ECH hides your domain from the ISP but needs a custom domain. A <span class="mono">workers.dev</span> address cannot use ECH.</p>
     </div>`;
 }
 
 function renderNodes() {
   const S = app.S;
   if (!S.nodes.length) {
-    return `<div class="panel"><div class="empty"><strong>No nodes yet</strong><p>Create a node, generate its VLESS link, and import it into V2rayNG.</p><div class="btn-row" style="justify-content:center"><button class="btn primary" data-action="new-node">${icon('plus', 15)} New node</button></div></div></div>`;
+    return `<div class="panel"><div class="empty"><strong>No servers yet</strong><p>Create one and we will show you the exact V2rayNG link. No networking knowledge needed.</p><div class="btn-row" style="justify-content:center"><button class="btn primary" data-action="quick-create">${icon('zap', 15)} Create my server</button><button class="btn" data-action="new-node">${icon('plus', 15)} Custom server</button></div></div></div>`;
   }
   return `
     <div class="panel tight">
-      <div class="panel-head" style="padding:18px 20px 0"><h2>Nodes</h2><span class="spacer"></span><button class="btn primary" data-action="new-node">${icon('plus', 15)} New node</button></div>
+      <div class="panel-head" style="padding:18px 20px 0"><h2>Servers</h2><span class="spacer"></span><button class="btn" data-action="quick-create">${icon('zap', 14)} Quick create</button><button class="btn primary" data-action="new-node">${icon('plus', 15)} New server</button></div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Name</th><th>Address</th><th>Port</th><th>Path</th><th>Security</th><th>Status</th><th></th></tr></thead>
+          <thead><tr><th>Name</th><th>App connects to</th><th>Camouflage domain</th><th>Path</th><th>Status</th><th></th></tr></thead>
           <tbody>
             ${S.nodes.map((node) => `
               <tr>
-                <td><strong>${esc(node.name)}</strong><div class="sub">${esc(node.id)}</div></td>
+                <td><strong>${esc(node.name)}</strong><div class="sub">port ${node.address.port}${node.security.ech ? ' · ECH' : ''}</div></td>
                 <td class="mono">${esc(nodeAddress(node))}</td>
-                <td class="mono">${node.address.port}</td>
+                <td class="mono">${esc(node.security.sni || 'auto')}</td>
                 <td class="mono">${esc(node.transport.path)}</td>
-                <td>${node.security.ech ? badge('ECH', 'ok') : node.security.tls ? badge('TLS', '') : badge('plain', 'warn')}${node.security.fragment ? ' ' + badge('Fragment', '') : ''}</td>
-                <td>${node.enabled ? badge('Enabled', 'ok') : badge('Disabled', 'off')}</td>
-                <td class="right"><div class="btn-row" style="justify-content:flex-end"><button class="btn small" data-action="edit-node" data-id="${esc(node.id)}">${icon('edit', 14)} Edit</button><button class="btn small" data-action="clone-node" data-id="${esc(node.id)}">${icon('copy', 14)}</button><button class="btn small danger" data-action="delete-node" data-id="${esc(node.id)}">${icon('trash', 14)}</button></div></td>
+                <td>${node.enabled ? badge('On', 'ok') : badge('Off', 'off')}</td>
+                <td class="right"><div class="btn-row" style="justify-content:flex-end">
+                  <button class="btn small primary" data-action="show-link" data-id="${esc(node.id)}">${icon('link', 14)} Link</button>
+                  <button class="btn small" data-action="edit-node" data-id="${esc(node.id)}">${icon('edit', 14)} Edit</button>
+                  <button class="btn small" data-action="clone-node" data-id="${esc(node.id)}">${icon('copy', 14)}</button>
+                  <button class="btn small danger" data-action="delete-node" data-id="${esc(node.id)}">${icon('trash', 14)}</button>
+                </div></td>
               </tr>`).join('')}
           </tbody>
         </table>
@@ -315,75 +360,157 @@ function renderNodes() {
 function renderNodeEditor() {
   const n = app.edit;
   const S = app.S;
-  const upstreams = S.upstreams.map((u) => option(u.id, `${u.name} (${u.type})`, n.upstreamId)).join('');
+  const edge = S.settings.edgeHost || '';
+  const ips = [...new Set(S.ipPools.flatMap((p) => p.addresses))];
+  const upstreams = S.upstreams.map((u) => option(u.id, `${u.name} — ${u.host}:${u.port} (${u.type})`, n.upstreamId)).join('');
+
   return `
     <form data-form="node" data-id="${esc(n.id)}">
       <div class="panel">
-        <div class="panel-head"><h2>Identity</h2><span class="spacer"></span>${n.enabled ? badge('Enabled', 'ok') : badge('Disabled', 'off')}</div>
+        <div class="panel-head"><h2>Easy setup</h2><span class="spacer"></span>${n.enabled ? badge('On', 'ok') : badge('Off', 'off')}</div>
+        <div class="notice info" style="margin-bottom:14px">
+          <b>Just want it to work?</b> Leave “Automatic” selected, keep port 443, and click <b>Save &amp; see V2rayNG link</b>. Cloudflare IPs and proxy IPs are optional.
+        </div>
         <div class="form-grid">
-          <label class="field"><span>Name</span><input type="text" name="name" value="${esc(n.name)}" required maxlength="64"></label>
-          <label class="check"><input type="checkbox" name="enabled" ${n.enabled ? 'checked' : ''}><span>Enabled</span></label>
-          <label class="field full"><span>Path (the secret WebSocket route)</span><input type="text" name="path" value="${esc(n.transport.path)}" required class="mono" maxlength="96"><span class="help">Must start with /. Reserved: <span class="mono">/</span>, <span class="mono">/sub/</span>, <span class="mono">/_cv</span>. Ignore the query string in clients; early data is appended automatically.</span></label>
-          <label class="field"><span>Early data (bytes)</span><input type="number" name="earlyData" value="${Number(n.transport.earlyData) || 0}" min="0" max="4096"><span class="help">Use 2048 with Xray/v2rayNG. 0 disables the <span class="mono">?ed=</span> hint.</span></label>
-          <label class="field"><span>UUIDs (one per line)</span><textarea name="uuids" id="uuid-box" class="code" required>${esc(n.auth.uuids.join('\n'))}</textarea><button type="button" class="btn small" data-action="gen-uuid" data-target="uuid-box">${icon('refresh', 14)} Add UUID</button></label>
+          <label class="field"><span>Name</span><input type="text" name="name" value="${esc(n.name)}" required maxlength="64" placeholder="My server"></label>
+          <label class="check"><input type="checkbox" name="enabled" ${n.enabled ? 'checked' : ''}><span>Turn this server on</span></label>
+
+          <label class="field full"><span>Where should V2rayNG connect?</span>
+            <select name="addressMode" id="address-mode">
+              ${option('workersdev', 'Automatic — use the Worker address (easiest)', n.address.mode)}
+              ${option('domain', 'My own domain (attached to the Worker)', n.address.mode)}
+              ${option('ip', 'A Cloudflare IP from my list', n.address.mode)}
+              ${option('cfip', 'A Cloudflare IP (advanced)', n.address.mode)}
+            </select>
+            <span class="help">“Automatic” needs no IPs. Choose a Cloudflare IP only if you have a clean IP saved under IPs & proxies.</span>
+          </label>
+
+          <label class="field"><span>Address (optional)</span>
+            <input type="text" name="addressValue" id="address-value" value="${esc(n.address.value)}" class="mono" list="address-suggestions" placeholder="Leave empty for Automatic, or paste 104.16.x.x">
+            <span class="help">For “A Cloudflare IP”, paste the IP here. For “My own domain”, paste the domain.</span>
+          </label>
+          <label class="field"><span>Pick a saved Cloudflare IP</span>
+            <select data-ip-pick id="ip-pick">
+              <option value="">— choose —</option>
+              ${ips.map((ip) => `<option value="${esc(ip)}">${esc(ip)}</option>`).join('')}
+            </select>
+            <span class="help">${ips.length ? 'Fills the address above.' : 'No IPs saved yet. Add some under IPs & proxies.'}</span>
+          </label>
+
+          <label class="field"><span>Port</span><input type="number" name="port" value="${n.address.port}" min="1" max="65535"><span class="help">Keep 443 unless your network blocks it.</span></label>
+
+          <label class="field full"><span>Camouflage domain (the name the network sees)</span>
+            <input type="text" name="sni" id="sni-input" value="${esc(n.security.sni)}" class="mono" placeholder="${esc(edge || 'your-worker.workers.dev')}">
+            <span class="help">Leave empty to use the Worker address. If you connect to a Cloudflare IP, <b>keep this as the Worker/domain</b> — never paste the IP here.</span>
+          </label>
+
+          <label class="field full"><span>Proxy IP (optional — only for websites behind Cloudflare)</span>
+            <select name="upstreamId"><option value="">No proxy IP (direct)</option>${upstreams}</select>
+            <span class="help">If a website fails with “proxy request failed”, add a proxy IP below and select it. A public proxy IP can see your traffic.</span>
+          </label>
         </div>
+
+        <details class="panel" style="margin:14px 0 0;background:var(--panel-2)">
+          <summary>Add a new proxy IP</summary>
+          <div class="details-body">
+            <div class="form-grid three">
+              <label class="field"><span>Type</span><select name="proxyType">${option('socks5', 'SOCKS5', 'socks5')}${option('http', 'HTTP CONNECT', 'socks5')}${option('raw', 'Raw preface', 'socks5')}</select></label>
+              <label class="field"><span>Proxy host / IP</span><input type="text" name="proxyHost" class="mono" placeholder="relay.example.net"></label>
+              <label class="field"><span>Port</span><input type="number" name="proxyPort" value="1080" min="1" max="65535"></label>
+              <label class="field"><span>Username (optional)</span><input type="text" name="proxyUsername" autocomplete="off"></label>
+              <label class="field"><span>Password (optional)</span><input type="password" name="proxyPassword" autocomplete="new-password"></label>
+            </div>
+            <div class="notice" style="margin-top:10px">Only needed when a destination is itself hosted on Cloudflare. It is saved to IPs & proxies automatically.</div>
+          </div>
+        </details>
+
       </div>
 
-      <div class="panel">
-        <div class="panel-head"><h2>Address & transport</h2></div>
-        <div class="form-grid three">
-          <label class="field"><span>Mode</span><select name="addressMode">
-            ${option('workersdev', 'workers.dev / edge host', n.address.mode)}
-            ${option('domain', 'Custom domain on Cloudflare', n.address.mode)}
-            ${option('ip', 'IP address (clean IP)', n.address.mode)}
-            ${option('cfip', 'Cloudflare IP (needs relay)', n.address.mode)}
-          </select></label>
-          <label class="field"><span>Address value</span><input type="text" name="addressValue" value="${esc(n.address.value)}" class="mono" list="address-suggestions" placeholder="cdn.example.com or 104.16.x.x"><span class="help">Empty in workers.dev mode uses the edge host from Settings. Pick a stored domain or IP from the list.</span></label>
-          <datalist id="address-suggestions">
-            ${[...S.domains.map((d) => d.host), ...S.ipPools.flatMap((p) => p.addresses)].map((a) => `<option value="${esc(a)}">`).join('')}
-          </datalist>
-          <label class="field"><span>Port</span><input type="number" name="port" list="cf-ports" value="${n.address.port}" min="1" max="65535"></label>
-          <datalist id="cf-ports"><option value="443"><option value="8443"><option value="2053"><option value="2083"><option value="2087"><option value="2096"><option value="80"><option value="8080"><option value="8880"><option value="2052"><option value="2082"><option value="2086"><option value="2095"></datalist>
+      <details class="panel">
+        <summary>Advanced settings (path, UUID, TLS, ECH, ports)</summary>
+        <div class="details-body">
+          <div class="form-grid">
+            <label class="field"><span>Secret path</span><input type="text" name="path" value="${esc(n.transport.path)}" required class="mono" maxlength="96"><span class="help">Must start with /. Keep it secret. Reserved: /, /sub/, /_cv.</span></label>
+            <label class="field"><span>Early data (bytes)</span><input type="number" name="earlyData" value="${Number(n.transport.earlyData) || 0}" min="0" max="4096"><span class="help">2048 is good for v2rayNG.</span></label>
+            <label class="field full"><span>UUIDs (one per line)</span><textarea name="uuids" id="uuid-box" class="code" required>${esc(n.auth.uuids.join('\n'))}</textarea><button type="button" class="btn small" data-action="gen-uuid" data-target="uuid-box">${icon('refresh', 14)} Add UUID</button></label>
+            <label class="check"><input type="checkbox" name="tls" ${n.security.tls ? 'checked' : ''}><span>TLS</span></label>
+            <label class="check"><input type="checkbox" name="ech" ${n.security.ech ? 'checked' : ''}><span>ECH (needs a custom domain)</span></label>
+            <label class="check"><input type="checkbox" name="fragment" ${n.security.fragment ? 'checked' : ''}><span>Fragment (client-side)</span></label>
+            <label class="field"><span>Host header</span><input type="text" name="host" value="${esc(n.security.host)}" class="mono" placeholder="same as camouflage domain"><span class="help">Leave empty to reuse the camouflage domain.</span></label>
+            <label class="field"><span>ALPN</span><input type="text" name="alpn" value="${esc((n.security.alpn || []).join(', '))}" class="mono"></label>
+            <label class="field"><span>uTLS fingerprint</span><select name="fingerprint">${['chrome', 'firefox', 'safari', 'edge', 'ios', 'android', 'random'].map((f) => option(f, f, n.security.fingerprint)).join('')}</select></label>
+            <label class="field full"><span>ECH config (base64, optional)</span><textarea name="echConfig" class="code" placeholder="Fetch it under IPs & proxies → Domains.">${esc(n.security.echConfig)}</textarea><span class="help">Leave empty and use DoH in the client if the client supports ECH.</span></label>
+            <label class="field"><span>Destination ports (empty = all)</span><input type="text" name="destPorts" value="${esc(n.destPorts.join(', '))}" class="mono" placeholder="443, 80, 8443"></label>
+            <label class="check"><input type="checkbox" name="allowCf" ${n.allowCf ? 'checked' : ''}><span>Try direct even for Cloudflare IPs</span></label>
+            <label class="field full"><span>Notes</span><textarea name="notes">${esc(n.notes)}</textarea></label>
+          </div>
         </div>
-        <div class="notice" style="margin-top:14px">Use <b>443</b> for stealth and TLS. Non-standard ports are useful fallbacks but are more visible to DPI. When you use an IP, the SNI/Host must still be the domain Cloudflare serves.</div>
-      </div>
+      </details>
 
-      <div class="panel">
-        <div class="panel-head"><h2>TLS, ECH & fingerprint</h2></div>
-        <div class="form-grid three">
-          <label class="check"><input type="checkbox" name="tls" ${n.security.tls ? 'checked' : ''}><span>TLS (required for 443)</span></label>
-          <label class="check"><input type="checkbox" name="ech" ${n.security.ech ? 'checked' : ''}><span>ECH (custom domain only)</span></label>
-          <label class="check"><input type="checkbox" name="fragment" ${n.security.fragment ? 'checked' : ''}><span>Fragment (client-side)</span></label>
-          <label class="field"><span>SNI</span><input type="text" name="sni" value="${esc(n.security.sni)}" class="mono" placeholder="cdn.example.com"><span class="help">Must be a hostname Cloudflare serves, never a bare IP.</span></label>
-          <label class="field"><span>Host header</span><input type="text" name="host" value="${esc(n.security.host)}" class="mono" placeholder="same as SNI"><span class="help">Leave empty to use SNI.</span></label>
-          <label class="field"><span>ALPN</span><input type="text" name="alpn" value="${esc((n.security.alpn || []).join(', '))}" class="mono"><span class="help">Use <span class="mono">h2, http/1.1</span>. Include http/1.1 for WebSocket.</span></label>
-          <label class="field"><span>uTLS fingerprint</span><select name="fingerprint">
-            ${['chrome', 'firefox', 'safari', 'edge', 'ios', 'android', 'random'].map((f) => option(f, f, n.security.fingerprint)).join('')}
-          </select></label>
-          <label class="field full"><span>ECH config (base64, optional)</span><textarea name="echConfig" class="code" placeholder="Paste the ech= value from an HTTPS DNS record, or fetch it in Addresses → Domains.">${esc(n.security.echConfig)}</textarea><span class="help">If empty, clients that support ECH resolve it via DNS; use DoH in the client. ECH does nothing on workers.dev.</span></label>
-        </div>
-      </div>
-
-      <div class="panel">
-        <div class="panel-head"><h2>Egress & policy</h2></div>
-        <div class="form-grid three">
-          <label class="field"><span>Upstream relay</span><select name="upstreamId"><option value="">Direct (no relay)</option>${upstreams}</select><span class="help">SOCKS5/HTTP CONNECT fixes Cloudflare-hosted destinations. A public relay sees your plaintext.</span></label>
-          <label class="field"><span>Destination ports (empty = all)</span><input type="text" name="destPorts" value="${esc(n.destPorts.join(', '))}" class="mono" placeholder="443, 80, 8443"></label>
-          <label class="check"><input type="checkbox" name="allowCf" ${n.allowCf ? 'checked' : ''}><span>Try direct even for CF IPs</span></label>
-          <label class="field full"><span>Notes</span><textarea name="notes">${esc(n.notes)}</textarea></label>
-        </div>
-      </div>
-
-      <div id="node-preview"></div>
       <div class="form-actions">
-        <button type="submit" class="btn primary">Save node</button>
-        <button type="button" class="btn" data-action="preview-node">${icon('eye', 15)} Preview clients</button>
+        <button type="submit" class="btn primary">Save server</button>
+        <button type="button" class="btn" data-action="save-and-link">${icon('eye', 15)} Save & see V2rayNG link</button>
         <span class="spacer"></span>
         <button type="button" class="btn danger" data-action="delete-node" data-id="${esc(n.id)}">${icon('trash', 14)} Delete</button>
         <button type="button" class="btn ghost" data-nav="nodes">Back</button>
       </div>
       <div id="form-error" class="form-error"></div>
+      <div id="node-preview"></div>
     </form>`;
+}
+
+function renderLink() {
+  const node = app.S.nodes.find((n) => n.id === app.linkNodeId);
+  if (!node) {
+    return `<div class="panel"><div class="empty"><strong>No server selected</strong><p>Go to Servers and click “Link”.</p><button class="btn primary" data-nav="nodes">Servers</button></div></div>`;
+  }
+  const user = app.S.users.find((u) => u.enabled && (!u.nodeIds.length || u.nodeIds.includes(node.id)));
+  const subscription = user ? subUrl(user.token) : '';
+  const vless = app.linkArtifacts?.vless || '';
+  const warnings = app.linkWarnings || [];
+  const qr = qrSvg(vless);
+
+  return `
+    <div class="panel">
+      <div class="panel-head"><h2>Your V2rayNG link</h2><span class="spacer"></span>${badge(node.enabled ? 'Server is on' : 'Server is off', node.enabled ? 'ok' : 'warn')}</div>
+      <div class="notice info" style="margin-bottom:16px">
+        <b>This is the only thing you need.</b> Copy the subscription link, or scan the QR code with V2rayNG. The subscription updates automatically when you change the panel.
+      </div>
+      <div class="link-grid">
+        <div class="link-actions">
+          ${qr || '<div class="notice">QR unavailable. Use Copy.</div>'}
+          <button type="button" class="btn primary" data-action="copy" data-value="${esc(subscription || vless)}">${icon('copy', 15)} Copy subscription</button>
+          <button type="button" class="btn" data-action="copy" data-value="${esc(vless)}">${icon('link', 15)} Copy single link</button>
+          <button type="button" class="btn ghost" data-action="show-link" data-id="${esc(node.id)}">${icon('refresh', 15)} Refresh</button>
+        </div>
+        <div class="stack">
+          ${subscription ? `<div><div class="field"><span>Subscription link (recommended)</span></div><div class="big-link">${esc(subscription)}</div></div>` : '<div class="notice warn">No user/subscription yet. Create one under Users; the single link below still works.</div>'}
+          <div><div class="field"><span>Single server link</span></div><div class="big-link">${esc(vless)}</div></div>
+          ${warnings.length ? `<div class="notice warn">${warnings.map((w) => esc(w)).join('<br>')}</div>` : ''}
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head"><h2>How to use it</h2></div>
+      <ol class="checklist">
+        <li>Install <b>V2rayNG</b> from your app store.</li>
+        <li>Copy the subscription link, then in V2rayNG open <b>Subscription settings → +</b> and paste it. Tap <b>Update</b>.</li>
+        <li>Or tap <b>+ → Import config from clipboard</b> for the single link.</li>
+        <li>Connect and browse.</li>
+      </ol>
+      <div class="notice" style="margin-top:12px">
+        Changes save and publish automatically. In V2rayNG, tap <b>Update</b> to refresh the subscription. The subscription link stays the same.
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head"><h2>What this server uses</h2><span class="spacer"></span><button class="btn small" data-action="edit-node" data-id="${esc(node.id)}">${icon('edit', 14)} Edit</button></div>
+      <div class="kv"><span class="k">V2rayNG connects to</span><span class="v mono">${esc(nodeAddress(node))}:${node.address.port}</span></div>
+      <div class="kv"><span class="k">Camouflage domain</span><span class="v mono">${esc(node.security.sni || 'automatic')}</span></div>
+      <div class="kv"><span class="k">Proxy IP</span><span class="v">${esc(node.upstreamId ? (app.S.upstreams.find((u) => u.id === node.upstreamId)?.name || 'configured') : 'none')}</span></div>
+      <div class="kv"><span class="k">Path</span><span class="v mono">${esc(node.transport.path)}</span></div>
+    </div>`;
 }
 
 function renderUsers() {
@@ -465,16 +592,67 @@ function renderUserEditor() {
 function renderAddresses() {
   const S = app.S;
   return `
+    <div class="panel hero">
+      <div>
+        <div class="eyebrow">Optional</div>
+        <h2>Cloudflare IPs, proxy IPs, and domains</h2>
+        <p>You do not need any of these for a working server. They are for speed, stealth, or fixing sites that are themselves behind Cloudflare.</p>
+      </div>
+    </div>
+
     <div class="panel">
-      <div class="panel-head"><h2>Domains</h2><span class="spacer"></span><span class="faint">ECH requires a zone on Cloudflare</span></div>
-      <form data-form="domain" class="form-grid three">
-        <label class="field"><span>Hostname</span><input type="text" name="host" placeholder="cdn.example.com" required class="mono"></label>
-        <label class="field"><span>ECH mode</span><select name="ech">${option('auto', 'Auto', 'auto')}${option('on', 'On', 'on')}${option('off', 'Off', 'off')}</select></label>
-        <div class="field"><span>&nbsp;</span><button class="btn" type="submit">${icon('plus', 14)} Add domain</button></div>
+      <div class="panel-head"><h2>Cloudflare IPs (clean IPs)</h2><span class="spacer"></span><span class="faint">Optional · speed / reachability</span></div>
+      <div class="notice info">
+        <b>What this is:</b> a list of Cloudflare IPs that V2rayNG connects to instead of the Worker hostname. The <b>camouflage domain stays your Worker/domain</b>; that is correct and intentional.
+        <br><b>How to use:</b> paste an IP here, then edit a server and choose <b>“A Cloudflare IP from my list”</b>.
+      </div>
+      <form data-form="pool" class="form-grid">
+        <label class="field"><span>List name</span><input type="text" name="name" placeholder="My Cloudflare IPs" required></label>
+        <label class="field"><span>Tag (optional)</span><input type="text" name="tag" placeholder="EU mobile"></label>
+        <label class="field full"><span>IPs (one per line or comma separated)</span><textarea name="addresses" class="code" placeholder="104.16.1.1&#10;2606:4700::1"></textarea></label>
+        <div class="field full"><button class="btn" type="submit">${icon('plus', 14)} Save IPs</button></div>
       </form>
-      <div class="notice" style="margin-top:14px">After adding a domain here, also attach it to the edge Worker in Cloudflare: <b>Workers → edge Worker → Settings → Domains &amp; Routes → Add custom domain</b>. Then click Fetch ECH.</div>
       <div class="table-wrap" style="margin-top:14px">
-        <table><thead><tr><th>Host</th><th>ECH</th><th>Config</th><th></th></tr></thead><tbody>
+        <table><thead><tr><th>List</th><th>IPs</th><th></th></tr></thead><tbody>
+          ${S.ipPools.map((p) => `<tr><td><strong>${esc(p.name)}</strong><div class="sub">${esc(p.tag || '')}</div></td><td class="mono">${p.addresses.slice(0, 4).map(esc).join(', ')}${p.addresses.length > 4 ? ` … +${p.addresses.length - 4}` : ''}</td><td class="right"><button class="btn small danger" data-action="del-pool" data-id="${esc(p.id)}">${icon('trash', 14)}</button></td></tr>`).join('') || '<tr><td colspan="3" class="empty">No IPs yet. That is fine — use Automatic in a server.</td></tr>'}
+        </tbody></table>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head"><h2>Proxy IPs (upstream relays)</h2><span class="spacer"></span><span class="faint">Only for Cloudflare-hosted websites</span></div>
+      <div class="notice info">
+        <b>What this is:</b> a separate TCP relay that the edge Worker uses when the destination is itself hosted on Cloudflare. If a normal website fails with <span class="mono">proxy request failed</span>, add one here and select it in the server.
+        <br><b>Privacy:</b> a public proxy IP sees your plaintext. Use your own relay, or accept the tradeoff.
+      </div>
+      <form data-form="upstream" class="form-grid three">
+        <label class="field"><span>Name</span><input type="text" name="name" placeholder="My relay" required></label>
+        <label class="field"><span>Type</span><select name="type">${option('socks5', 'SOCKS5', 'socks5')}${option('http', 'HTTP CONNECT', 'socks5')}${option('raw', 'Raw preface', 'socks5')}</select></label>
+        <label class="field"><span>Host / IP</span><input type="text" name="host" placeholder="relay.example.net" required class="mono"></label>
+        <label class="field"><span>Port</span><input type="number" name="port" value="1080" min="1" max="65535"></label>
+        <label class="field"><span>Username</span><input type="text" name="username" autocomplete="off"></label>
+        <label class="field"><span>Password</span><input type="password" name="password" autocomplete="new-password"></label>
+        <div class="field full"><button class="btn" type="submit">${icon('plus', 14)} Save proxy IP</button></div>
+      </form>
+      <div class="table-wrap" style="margin-top:14px">
+        <table><thead><tr><th>Name</th><th>Type</th><th>Address</th><th></th></tr></thead><tbody>
+          ${S.upstreams.map((u) => `<tr><td><strong>${esc(u.name)}</strong></td><td>${badge(u.type)}</td><td class="mono">${esc(u.host)}:${u.port}</td><td class="right"><div class="btn-row" style="justify-content:flex-end"><button class="btn small" data-action="test-upstream" data-id="${esc(u.id)}">${icon('zap', 14)} Test</button><button class="btn small danger" data-action="del-upstream" data-id="${esc(u.id)}">${icon('trash', 14)}</button></div></td></tr>`).join('') || '<tr><td colspan="4" class="empty">No proxy IPs yet. Most users do not need one.</td></tr>'}
+        </tbody></table>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head"><h2>My domains (for ECH)</h2><span class="spacer"></span><span class="faint">Only if you attached a domain to the Worker</span></div>
+      <div class="notice info">
+        Add a domain only after you attach it to the edge Worker in Cloudflare: <b>Workers → edge Worker → Settings → Domains &amp; Routes → Add custom domain</b>. Then click Fetch ECH.
+      </div>
+      <form data-form="domain" class="form-grid three">
+        <label class="field"><span>Domain</span><input type="text" name="host" placeholder="cdn.example.com" required class="mono"></label>
+        <label class="field"><span>ECH</span><select name="ech">${option('auto', 'Auto', 'auto')}${option('on', 'On', 'auto')}${option('off', 'Off', 'auto')}</select></label>
+        <div class="field"><span>&nbsp;</span><button class="btn" type="submit">${icon('plus', 14)} Save domain</button></div>
+      </form>
+      <div class="table-wrap" style="margin-top:14px">
+        <table><thead><tr><th>Domain</th><th>ECH</th><th>Config</th><th></th></tr></thead><tbody>
           ${S.domains.map((d) => `<tr>
             <td class="mono">${esc(d.host)}</td>
             <td>${badge(d.ech)}</td>
@@ -483,43 +661,9 @@ function renderAddresses() {
               <button class="btn small" data-action="fetch-ech" data-id="${esc(d.id)}">${icon('refresh', 14)} Fetch ECH</button>
               <button class="btn small danger" data-action="del-domain" data-id="${esc(d.id)}">${icon('trash', 14)}</button>
             </div></td>
-          </tr>`).join('') || '<tr><td colspan="4" class="empty">No domains yet. Add the zone that hosts your edge Worker.</td></tr>'}
+          </tr>`).join('') || '<tr><td colspan="4" class="empty">No domains yet. workers.dev is fine to start.</td></tr>'}
         </tbody></table>
       </div>
-    </div>
-
-    <div class="panel">
-      <div class="panel-head"><h2>IP pools</h2><span class="spacer"></span><span class="faint">Clean IPs for client addresses</span></div>
-      <form data-form="pool" class="form-grid">
-        <label class="field"><span>Name</span><input type="text" name="name" placeholder="EU mobile" required></label>
-        <label class="field"><span>Tag</span><input type="text" name="tag" placeholder="de-mobile"></label>
-        <label class="field full"><span>Addresses (one per line or comma separated)</span><textarea name="addresses" class="code" placeholder="104.16.1.1&#10;2606:4700::1"></textarea></label>
-        <div class="field full"><button class="btn" type="submit">${icon('plus', 14)} Add pool</button></div>
-      </form>
-      <div class="table-wrap" style="margin-top:14px">
-        <table><thead><tr><th>Name</th><th>Tag</th><th>Addresses</th><th></th></tr></thead><tbody>
-          ${S.ipPools.map((p) => `<tr><td><strong>${esc(p.name)}</strong></td><td class="mono">${esc(p.tag || '—')}</td><td class="mono">${p.addresses.slice(0, 3).map(esc).join(', ')}${p.addresses.length > 3 ? ` … +${p.addresses.length - 3}` : ''}</td><td class="right"><button class="btn small danger" data-action="del-pool" data-id="${esc(p.id)}">${icon('trash', 14)}</button></td></tr>`).join('') || '<tr><td colspan="4" class="empty">No pools yet.</td></tr>'}
-        </tbody></table>
-      </div>
-    </div>
-
-    <div class="panel">
-      <div class="panel-head"><h2>Upstream relays</h2><span class="spacer"></span><span class="faint">For Cloudflare-hosted destinations</span></div>
-      <form data-form="upstream" class="form-grid three">
-        <label class="field"><span>Name</span><input type="text" name="name" placeholder="Frankfurt relay" required></label>
-        <label class="field"><span>Type</span><select name="type">${option('socks5', 'SOCKS5', 'socks5')}${option('http', 'HTTP CONNECT', 'http')}${option('raw', 'Raw preface', 'raw')}</select></label>
-        <label class="field"><span>Host</span><input type="text" name="host" placeholder="relay.example.net" required class="mono"></label>
-        <label class="field"><span>Port</span><input type="number" name="port" value="1080" min="1" max="65535"></label>
-        <label class="field"><span>Username</span><input type="text" name="username" autocomplete="off"></label>
-        <label class="field"><span>Password</span><input type="password" name="password" autocomplete="new-password"></label>
-        <div class="field full"><button class="btn" type="submit">${icon('plus', 14)} Add relay</button></div>
-      </form>
-      <div class="table-wrap" style="margin-top:14px">
-        <table><thead><tr><th>Name</th><th>Type</th><th>Endpoint</th><th>Auth</th><th></th></tr></thead><tbody>
-          ${S.upstreams.map((u) => `<tr><td><strong>${esc(u.name)}</strong></td><td>${badge(u.type)}</td><td class="mono">${esc(u.host)}:${u.port}</td><td>${u.username ? 'yes' : '—'}</td><td class="right"><div class="btn-row" style="justify-content:flex-end"><button class="btn small" data-action="test-upstream" data-id="${esc(u.id)}">${icon('zap', 14)} Test</button><button class="btn small danger" data-action="del-upstream" data-id="${esc(u.id)}">${icon('trash', 14)}</button></div></td></tr>`).join('') || '<tr><td colspan="5" class="empty">No relays yet.</td></tr>'}
-        </tbody></table>
-      </div>
-      <div class="notice" style="margin-top:12px"><b>Privacy warning:</b> a public proxy IP sees the plaintext of every connection you route through it. Use only a relay you control, or accept that tradeoff explicitly.</div>
     </div>`;
 }
 
@@ -643,14 +787,14 @@ async function save(options = {}) {
   }
 }
 
-async function publish() {
+async function publish(options = {}) {
   try {
     if (app.dirty) await save({ silent: true });
     const result = await api('/publish', { method: 'POST' });
     app.S = result.state;
     app.META = result.meta;
     app.dirty = false;
-    toast(`Published ${result.routes} route(s), ${result.subscriptions} subscription(s).`);
+    if (!options.silent) toast(`Published ${result.routes} route(s), ${result.subscriptions} subscription(s).`);
     render();
   } catch (error) {
     const first = error.data && error.data.errors && error.data.errors[0] ? ` ${error.data.errors[0].message}` : '';
@@ -676,12 +820,33 @@ function parseNodeForm(form) {
   const existing = app.S.nodes.find((n) => n.id === id) || blankNode();
   const port = Number(fd.get('port'));
   const mode = String(fd.get('addressMode') || 'workersdev');
-  const addressValue = String(fd.get('addressValue') || '').trim();
+  const addressValue = String(fd.get('addressValue') || fd.get('ipPick') || '').trim();
+
+  let sni = String(fd.get('sni') || '').trim();
+  let host = String(fd.get('host') || '').trim();
+  const fallbackDomain = app.S.settings.edgeHost || app.S.domains[0]?.host || '';
+  if (!sni) {
+    if (mode === 'domain') sni = addressValue;
+    else if (mode === 'workersdev') sni = app.S.settings.edgeHost || addressValue;
+    else sni = fallbackDomain;
+  }
+  if (!host) host = sni;
+
   let echConfig = String(fd.get('echConfig') || '').trim();
   if (!echConfig && fd.get('ech') === 'on' && mode === 'domain') {
     const domain = app.S.domains.find((d) => d.host === addressValue);
     if (domain) echConfig = domain.echConfig || '';
   }
+
+  const proxyHost = String(fd.get('proxyHost') || '').trim();
+  const newUpstream = proxyHost ? {
+    type: String(fd.get('proxyType') || 'socks5'),
+    host: proxyHost,
+    port: Number(fd.get('proxyPort')) || 1080,
+    username: String(fd.get('proxyUsername') || ''),
+    password: String(fd.get('proxyPassword') || '')
+  } : null;
+
   return {
     ...existing,
     id,
@@ -702,8 +867,8 @@ function parseNodeForm(form) {
       tls: fd.get('tls') === 'on',
       ech: fd.get('ech') === 'on',
       echConfig,
-      sni: String(fd.get('sni') || '').trim(),
-      host: String(fd.get('host') || '').trim(),
+      sni,
+      host,
       alpn: parseList(fd.get('alpn')),
       fingerprint: String(fd.get('fingerprint') || 'chrome'),
       fragment: fd.get('fragment') === 'on'
@@ -712,7 +877,9 @@ function parseNodeForm(form) {
     upstreamId: String(fd.get('upstreamId') || ''),
     destPorts: parseList(fd.get('destPorts')).map(Number).filter((p) => Number.isInteger(p)),
     allowCf: fd.get('allowCf') === 'on',
-    notes: String(fd.get('notes') || '')
+    notes: String(fd.get('notes') || ''),
+    _newUpstream: newUpstream,
+    _rememberIp: (mode === 'ip' || mode === 'cfip') ? addressValue : ''
   };
 }
 
@@ -747,10 +914,42 @@ async function handleForm(form) {
 
   if (name === 'node') {
     const node = parseNodeForm(form);
+
+    if (node._newUpstream) {
+      const draft = node._newUpstream;
+      let upstream = app.S.upstreams.find((u) => u.host === draft.host && u.port === draft.port && u.type === draft.type && u.username === draft.username);
+      if (!upstream) {
+        upstream = {
+          id: rid('up'),
+          name: `Proxy ${draft.host}`,
+          type: draft.type,
+          host: draft.host,
+          port: draft.port,
+          username: draft.username,
+          password: draft.password,
+          notes: ''
+        };
+        app.S.upstreams.push(upstream);
+      }
+      node.upstreamId = upstream.id;
+    }
+    delete node._newUpstream;
+
+    if (node._rememberIp) {
+      let pool = app.S.ipPools.find((p) => p.name === 'My Cloudflare IPs');
+      if (!pool) {
+        pool = { id: rid('pool'), name: 'My Cloudflare IPs', tag: '', addresses: [] };
+        app.S.ipPools.push(pool);
+      }
+      if (!pool.addresses.includes(node._rememberIp)) pool.addresses.push(node._rememberIp);
+    }
+    delete node._rememberIp;
+
     const index = app.S.nodes.findIndex((n) => n.id === node.id);
     if (index === -1) app.S.nodes.push(node);
     else app.S.nodes[index] = node;
     await save();
+    await publish({ silent: true });
     app.view = 'nodes';
     app.edit = null;
     render();
@@ -763,6 +962,7 @@ async function handleForm(form) {
     if (index === -1) app.S.users.push(user);
     else app.S.users[index] = user;
     await save();
+    await publish({ silent: true });
     app.view = 'users';
     app.edit = null;
     render();
@@ -787,6 +987,7 @@ async function handleForm(form) {
       notFoundHtml: String(fd.get('notFoundHtml') || '')
     };
     await save();
+    await publish({ silent: true });
     render();
     return;
   }
@@ -802,6 +1003,7 @@ async function handleForm(form) {
       notes: ''
     });
     await save();
+    await publish({ silent: true });
     render();
     return;
   }
@@ -815,6 +1017,7 @@ async function handleForm(form) {
       addresses: parseList(fd.get('addresses'))
     });
     await save();
+    await publish({ silent: true });
     render();
     return;
   }
@@ -832,8 +1035,67 @@ async function handleForm(form) {
       notes: ''
     });
     await save();
+    await publish({ silent: true });
     render();
   }
+}
+
+async function openLinkView(nodeId) {
+  const node = app.S.nodes.find((n) => n.id === nodeId);
+  if (!node) return;
+  try {
+    const result = await api('/preview', { method: 'POST', body: { node } });
+    if (!result.ok) {
+      const message = result.errors?.[0]?.message || 'Fix this server first.';
+      toast(message, 'err');
+      app.edit = node;
+      app.view = 'node';
+      render();
+      return;
+    }
+    app.linkNodeId = nodeId;
+    app.linkArtifacts = result.links;
+    app.linkWarnings = result.warnings || [];
+    app.view = 'link';
+    render();
+  } catch (error) {
+    toast(error.message, 'err');
+  }
+}
+
+async function quickCreate() {
+  if (!app.S.settings.edgeHost) {
+    toast('Set the edge host first. Run the installer or open Setup.', 'err');
+    app.view = 'settings';
+    render();
+    return;
+  }
+  const node = blankNode();
+  node.name = app.S.nodes.length ? `Server ${app.S.nodes.length + 1}` : 'My server';
+  node.address.mode = 'workersdev';
+  node.address.value = '';
+  node.transport.path = `/api/${token(6).toLowerCase().replace(/[^a-z0-9]/g, '') || 'live'}`;
+  node.security.sni = app.S.settings.edgeHost;
+  node.security.host = app.S.settings.edgeHost;
+  node.security.tls = true;
+  app.S.nodes.push(node);
+
+  let user = app.S.users.find((u) => u.enabled && (!u.nodeIds.length || u.nodeIds.includes(node.id)));
+  if (!user) {
+    user = app.S.users.find((u) => u.enabled);
+    if (user) {
+      if (user.nodeIds.length) user.nodeIds.push(node.id);
+    } else {
+      user = blankUser();
+      user.name = 'Me';
+      user.nodeIds = [];
+      app.S.users.push(user);
+    }
+  }
+
+  await save();
+  await publish();
+  await openLinkView(node.id);
 }
 
 async function previewNode(form) {
@@ -878,6 +1140,8 @@ async function handleAction(action, el) {
     return;
   }
   if (action === 'publish') return publish();
+  if (action === 'quick-create') return quickCreate();
+  if (action === 'show-link') return openLinkView(el.dataset.id);
   if (action === 'new-node') {
     app.edit = blankNode();
     app.view = 'node';
@@ -937,6 +1201,14 @@ async function handleAction(action, el) {
     app.view = 'users';
     app.edit = null;
     render();
+    return;
+  }
+  if (action === 'save-and-link') {
+    const form = document.querySelector('form[data-form="node"]');
+    if (!form) return;
+    const nodeId = form.dataset.id;
+    await handleForm(form);
+    await openLinkView(nodeId);
     return;
   }
   if (action === 'preview-node') {
@@ -1037,6 +1309,16 @@ async function handleAction(action, el) {
   }
 }
 
+function syncCamouflage(force = false) {
+  const sni = document.getElementById('sni-input');
+  if (!sni) return;
+  if (!force && sni.value.trim()) return;
+  const mode = document.getElementById('address-mode')?.value;
+  const address = document.getElementById('address-value')?.value.trim();
+  if (mode === 'domain' && address) sni.value = address;
+  else if (app.S.settings.edgeHost) sni.value = app.S.settings.edgeHost;
+}
+
 root.addEventListener('click', async (event) => {
   const nav = event.target.closest('[data-nav]');
   if (nav) {
@@ -1075,6 +1357,16 @@ root.addEventListener('input', (event) => {
 });
 
 root.addEventListener('change', (event) => {
+  if (event.target.id === 'ip-pick') {
+    const input = document.getElementById('address-value');
+    if (input && event.target.value) input.value = event.target.value;
+    syncCamouflage(false);
+    markDirty();
+    return;
+  }
+  if (event.target.id === 'address-mode') syncCamouflage(true);
+  if (event.target.id === 'address-value') syncCamouflage(false);
+
   if (event.target.id === 'restore-file') {
     const file = event.target.files?.[0];
     if (!file) return;
