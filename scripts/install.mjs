@@ -154,13 +154,16 @@ function tokenHelp() {
 
   say('');
   say(`${C.bold}Cloudflare API token${C.reset}`);
+  say(`${C.bold}Easiest: press Enter at the prompt to sign in through the browser.${C.reset}`);
+  say('  No permissions to hunt for; Wrangler handles the OAuth login.');
+  say('');
   say(`  1. In the Cloudflare dashboard, click the profile/avatar (top-right) → ${C.bold}My Profile${C.reset} → ${C.bold}API Tokens${C.reset}.`);
-  say(`     ${C.dim}If you are on "Manage Account → API Tokens", switch to My Profile first.${C.reset}`);
+  say(`     ${C.dim}Do NOT use "Manage Account → Account API tokens" for this. That page has no templates.${C.reset}`);
   say(`  2. Click ${C.bold}Create Token${C.reset} → ${C.bold}Edit Cloudflare Workers${C.reset} → ${C.bold}Use template${C.reset}.`);
   say('     (Or "Create Custom Token" and add the permissions below.)');
   say('  3. Choose the account under Account resources. Zone resources: all zones, or the zone you use.');
   say('  4. Click Continue to summary → Create Token. Copy the token (shown once).');
-  say('  5. Paste it at the hidden prompt below, or run:');
+  say('  5. Paste it at the hidden prompt below, or press Enter for browser login. Or run:');
   say(`       ${C.dim}export CLOUDFLARE_API_TOKEN="..."${C.reset}`);
   say(`       ${C.dim}export CLOUDFLARE_ACCOUNT_ID="..."   # multiple accounts only${C.reset}`);
   say(`       ${C.dim}bash install.sh${C.reset}`);
@@ -245,7 +248,21 @@ async function requestToken() {
   }
   tokenHelp();
   const token = await promptSecret('Paste API token (hidden), or press Enter for browser login: ');
-  if (!token) return false;
+  if (!token) {
+    warn('Opening Cloudflare browser login instead…');
+    const status = runWranglerInherit(['login']);
+    if (status !== 0) {
+      fail('Cloudflare browser login failed.');
+      return false;
+    }
+    const who = runWrangler(['whoami']);
+    if (who.status === 0 && !/not logged in/i.test(who.stdout + who.stderr)) {
+      ok('Cloudflare browser login complete');
+      return true;
+    }
+    fail('Cloudflare browser login did not complete.');
+    return false;
+  }
   process.env.CLOUDFLARE_API_TOKEN = token;
   const who = runWrangler(['whoami']);
   if (who.status === 0 && !/not logged in/i.test(who.stdout + who.stderr)) {
@@ -387,16 +404,7 @@ async function ensureLogin() {
     }
     return false;
   }
-  const ready = await requestToken();
-  if (ready) return true;
-
-  warn('No API token supplied. Opening the Cloudflare browser login…');
-  const status = runWranglerInherit(['login']);
-  if (status !== 0) {
-    fail('Cloudflare login failed.');
-    return false;
-  }
-  return true;
+  return requestToken();
 }
 
 async function ensureKv(desiredId) {

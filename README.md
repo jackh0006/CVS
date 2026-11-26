@@ -99,12 +99,16 @@ No `npm install` is required. Wrangler is fetched with `npx`.
 
 ## Cloudflare authorization
 
-The installer uses an existing `wrangler login` when it can. If Wrangler reports a non-interactive environment, or you prefer a token, the installer **opens the Cloudflare token page automatically** and offers a hidden prompt.
+The easiest path is **browser login**: run the installer, and if it asks for a token, just press **Enter**. It will open Cloudflare OAuth login, authorize Wrangler, then retry the KV/deploy step automatically.
 
-Manual path:
+You do **not** need to create a token or find permissions.
+
+If you prefer a token, the installer also opens the token page and offers a hidden prompt.
+
+Manual token path:
 
 1. In the Cloudflare dashboard, click the **profile/avatar** (top-right) → **My Profile** → **API Tokens**.
-   If you are on **Manage Account → API Tokens**, switch to **My Profile** first — that is where the templates live.
+   If you are on **Manage Account → Account API tokens**, switch to **My Profile** first — that is where the templates live. The account-owned token page has no `Edit Cloudflare Workers` template.
 2. Click **Create Token** → **Edit Cloudflare Workers** → **Use template**.
    Or **Create Custom Token** with:
    - Account → **Workers Scripts** → Edit

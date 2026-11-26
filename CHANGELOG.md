@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.4 — 2026-11-26
+
+- Pressing **Enter** at the token prompt now runs browser login directly and retries the operation. No API token or permission selection is required.
+- Token help explicitly warns that **Manage Account → Account API tokens** has no `Edit Cloudflare Workers` template; use **My Profile → API Tokens**.
+- Browser login is now the recommended path; the API token is optional.
+- If the token-prompt Enter path completes login, KV/deploy operations retry automatically.
+
 ## 1.0.3 — 2026-11-26
 
 - The installer automatically opens the Cloudflare API Tokens page when authorization is needed.
