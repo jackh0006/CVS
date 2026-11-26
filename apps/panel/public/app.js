@@ -80,10 +80,10 @@ async function api(path, options = {}) {
   };
   if (options.body !== undefined) {
     init.headers['content-type'] = 'application/json';
-    init.headers['x-cv-request'] = '1';
+    init.headers['x-studio-request'] = '1';
     init.body = JSON.stringify(options.body);
   } else if (init.method !== 'GET' && init.method !== 'HEAD') {
-    init.headers['x-cv-request'] = '1';
+    init.headers['x-studio-request'] = '1';
   }
   const response = await fetch(BASE + '/api' + path, init);
   const raw = await response.text();
@@ -189,7 +189,7 @@ function pageTitle() {
     addresses: 'IPs & proxies',
     settings: 'Setup',
     audit: 'History'
-  })[app.view] || 'Console';
+  })[app.view] || 'Overview';
 }
 
 function navItem(view, label, iconName, count) {
@@ -204,7 +204,7 @@ function navItem(view, label, iconName, count) {
 function render() {
   const S = app.S;
   if (!S) return renderLogin();
-  document.title = `${S.settings.panelTitle || 'CV'} Console`;
+  document.title = S.settings.panelTitle || 'Northline Studio';
   const published = S.lastPublishedAt;
   const unpublished = app.dirty || (published && (app.META.publishedRev || 0) < S.rev);
   const dirtyBadge = unpublished
@@ -217,8 +217,8 @@ function render() {
   root.innerHTML = `
     <aside class="sidebar">
       <div class="brand">
-        <div class="brand-mark">${icon('shield', 19)}</div>
-        <div><div class="brand-name">${esc(S.settings.panelTitle || 'CV')}</div><div class="brand-sub">Control plane</div></div>
+        <div class="brand-mark"><span class="brand-letter">N</span></div>
+        <div><div class="brand-name">${esc(S.settings.panelTitle || 'Northline Studio')}</div><div class="brand-sub">Studio workspace</div></div>
       </div>
       <nav class="nav">
         ${navItem('dashboard', 'Home', 'grid')}
@@ -300,7 +300,7 @@ function renderDashboard() {
     <div class="panel">
       <div class="panel-head"><h2>Connection</h2><span class="spacer"></span>${badge(S.lastPublishedAt ? 'Live' : 'Not published', S.lastPublishedAt ? 'ok' : 'warn')}</div>
       <div class="kv"><span class="k">Worker address</span><span class="v mono">${esc(edgeHost || 'not set — run the installer')}</span></div>
-      <div class="kv"><span class="k">Panel address</span><span class="v mono">${esc(app.META.panelPath)}</span></div>
+      <div class="kv"><span class="k">Workspace path</span><span class="v mono">${esc(app.META.panelPath)}</span></div>
       <div class="kv"><span class="k">Last publish</span><span class="v">${esc(fmt(S.lastPublishedAt))}</span></div>
       ${app.dirty || (S.lastPublishedAt && (app.META.publishedRev || 0) < S.rev) ? '<div class="notice warn">You have changes that are not published. Click Publish.</div>' : ''}
     </div>
@@ -701,7 +701,7 @@ function renderSettings() {
         <div class="panel-head"><h2>Edge</h2></div>
         <div class="form-grid">
           <label class="field full"><span>Edge host</span><input type="text" name="edgeHost" value="${esc(s.edgeHost)}" class="mono" placeholder="cv-edge-xxxx.username.workers.dev"><span class="help">The hostname of the deployed edge Worker (no https://). Nodes in workers.dev mode use this automatically. The edge must be deployed before this hostname resolves.</span></label>
-          <label class="field"><span>Panel title</span><input type="text" name="panelTitle" value="${esc(s.panelTitle)}" maxlength="40"></label>
+          <label class="field"><span>Workspace title</span><input type="text" name="panelTitle" value="${esc(s.panelTitle)}" maxlength="40"></label>
           <label class="field"><span>Subscription update interval (hours)</span><input type="number" name="subscriptionUpdateHours" value="${s.subscriptionUpdateHours}" min="1" max="168"></label>
         </div>
       </div>
@@ -748,7 +748,7 @@ function renderSettings() {
       <div class="kv"><span class="k">Password</span><span class="v">Stored as a Worker secret (<span class="mono">PANEL_PASSWORD</span>). Change it with <span class="mono">wrangler secret put</span>.</span></div>
       <div class="kv"><span class="k">Session</span><span class="v">HMAC-signed, HttpOnly, Secure, SameSite=Strict, 12 hours.</span></div>
       <div class="kv"><span class="k">Logging</span><span class="v">The edge does not log destinations, UUIDs, or paths. The panel stores an audit log of configuration changes only.</span></div>
-      <div class="notice" style="margin-top:12px">Keep this panel on its own hostname, never link it from the cover site, and put Cloudflare Access in front of it if your plan allows. The panel is a control plane; it is not required for traffic to flow.</div>
+      <div class="notice" style="margin-top:12px">Keep this workspace private. It is optional; the network keeps working if you close it.</div>
     </div>`;
 }
 
@@ -764,14 +764,14 @@ function renderAudit() {
 }
 
 function renderLogin(error = '') {
-  document.title = 'Console';
+  document.title = 'Northline Studio';
   root.className = '';
   root.innerHTML = `
     <div class="login-wrap">
       <main class="login-card">
-        <div class="login-mark">${icon('shield', 22)}</div>
-        <h1>Console</h1>
-        <p>Private control plane. Sign in to continue.</p>
+        <div class="login-mark"><span class="login-letter">N</span></div>
+        <h1>Northline Studio</h1>
+        <p>Studio workspace. Sign in to continue.</p>
         <form data-form="login">
           <label class="field"><span>Password</span><input type="password" name="password" autocomplete="current-password" required autofocus></label>
           <div class="form-actions"><button class="btn primary" type="submit" style="width:100%">Sign in</button></div>
@@ -1000,7 +1000,7 @@ async function handleForm(form) {
     app.S.settings = {
       ...app.S.settings,
       edgeHost: String(fd.get('edgeHost') || '').trim(),
-      panelTitle: String(fd.get('panelTitle') || '').trim() || 'CV',
+      panelTitle: String(fd.get('panelTitle') || '').trim() || 'Northline Studio',
       defaultFingerprint: String(fd.get('defaultFingerprint') || 'chrome'),
       defaultAlpn: parseList(fd.get('defaultAlpn')),
       defaultEarlyData: Number(fd.get('defaultEarlyData')) || 0,

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.1 — 2026-11-26
+
+- **Neutralized default panel branding:** the default workspace title, monogram, login copy, cookie name, request header, backup filename and favicon no longer expose the project name.
+- No protocol, routing or subscription changes.
+
 ## 1.3.0 — 2026-11-26
 
 - **Upstream fallback in the edge:** direct first, then a **proxy IP** (`raw`), then **NAT64**, with SOCKS5 and HTTP CONNECT support. The edge finally honors the panel's upstream settings.

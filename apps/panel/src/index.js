@@ -20,7 +20,7 @@ import {
 } from './auth.js';
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
-const COOKIE = 'cv_sess';
+const COOKIE = 'studio_sess';
 const BASE_HEADERS = {
   'x-content-type-options': 'nosniff',
   'x-frame-options': 'DENY',
@@ -221,7 +221,7 @@ async function handleApi(request, env, sub, url) {
   if (method !== 'GET' && method !== 'HEAD') {
     const origin = request.headers.get('origin');
     if (origin && origin !== url.origin) return json({ error: 'Cross-origin request refused.' }, 403);
-    if (request.headers.get('x-cv-request') !== '1') return json({ error: 'Missing request header.' }, 403);
+    if (request.headers.get('x-studio-request') !== '1') return json({ error: 'Missing request header.' }, 403);
   }
 
   if (sub === 'state' && method === 'GET') {
@@ -311,7 +311,7 @@ async function handleApi(request, env, sub, url) {
       headers: {
         ...BASE_HEADERS,
         'content-type': 'application/json; charset=utf-8',
-        'content-disposition': 'attachment; filename="cv-backup.json"'
+        'content-disposition': 'attachment; filename="northline-backup.json"'
       }
     });
   }

@@ -90,7 +90,7 @@ export function newId(prefix = 'id') {
 
 export function defaultSettings(env = {}) {
   return {
-    panelTitle: 'CV',
+    panelTitle: 'Northline Studio',
     edgeHost: typeof env.EDGE_HOST === 'string' ? env.EDGE_HOST : '',
     defaultFingerprint: 'chrome',
     defaultAlpn: ['http/1.1'],
