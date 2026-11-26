@@ -370,6 +370,13 @@ function renderNodeEditor() {
         <div class="panel-head"><h2>Easy setup</h2><span class="spacer"></span>${n.enabled ? badge('On', 'ok') : badge('Off', 'off')}</div>
         <div class="notice info" style="margin-bottom:14px">
           <b>Just want it to work?</b> Leave “Automatic” selected, keep port 443, and click <b>Save &amp; see V2rayNG link</b>. Cloudflare IPs and proxy IPs are optional.
+          <div class="pill-row">
+            ${badge('Recommended: 443', 'ok')}
+            ${badge('TLS on', 'ok')}
+            ${badge('ALPN http/1.1', 'ok')}
+            ${badge('Early data 2048', 'ok')}
+            ${badge('Fingerprint chrome', 'ok')}
+          </div>
         </div>
         <div class="form-grid">
           <label class="field"><span>Name</span><input type="text" name="name" value="${esc(n.name)}" required maxlength="64" placeholder="My server"></label>
@@ -502,6 +509,19 @@ function renderLink() {
       <div class="notice" style="margin-top:12px">
         Changes save and publish automatically. In V2rayNG, tap <b>Update</b> to refresh the subscription. The subscription link stays the same.
       </div>
+    </div>
+
+    <div class="panel warn">
+      <div class="panel-head"><h2>Chrome / Android apps fail, but Telegram works?</h2></div>
+      <p style="margin:0 0 10px"><b>This edge is TCP-only.</b> Telegram works because it uses TCP. Chrome and many apps try <b>QUIC (UDP 443)</b> and <b>UDP DNS</b>, which a Cloudflare Worker cannot carry. Fix it on the phone:</p>
+      <ol class="checklist">
+        <li><b>V2rayNG → Settings → DNS settings:</b> turn on <b>Enable local DNS</b>; set <b>Remote DNS</b> to <span class="mono">https://1.1.1.1/dns-query</span>; set <b>Domain strategy</b> to <span class="mono">IPIfNonMatch</span>.</li>
+        <li><b>V2rayNG → Routing settings:</b> enable <b>Block UDP 443</b> (QUIC). Keep <b>Bypass LAN</b> on.</li>
+        <li><b>Android → Network → Private DNS:</b> set <b>Off</b> (or Automatic).</li>
+        <li><b>Chrome → Privacy → Use secure DNS:</b> set <b>Off</b> (or Automatic).</li>
+        <li>Stop/start V2rayNG, then test <b>google.com</b> or <b>github.com</b> in an incognito tab.</li>
+      </ol>
+      <p style="margin:10px 0 0"><b>Do not test example.com:</b> example.com is itself hosted on Cloudflare, so a direct Worker cannot reach it. That is expected, not a client problem.</p>
     </div>
 
     <div class="panel">

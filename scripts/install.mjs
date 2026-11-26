@@ -16,6 +16,8 @@ import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { buildEdgeConfig } from '../packages/shared/src/compile.js';
+import { addAudit, normalizeState } from '../packages/shared/src/schema.js';
 
 // Piping the installer into `head`/`less` should exit quietly, not throw EPIPE.
 for (const stream of [process.stdout, process.stderr]) {
@@ -93,6 +95,11 @@ function parseArgs(argv) {
     else if (arg === '--panel-name') out.values.panelName = argv[++i] || '';
     else if (arg.startsWith('--panel-path=')) out.values.panelPath = arg.slice('--panel-path='.length);
     else if (arg === '--panel-path') out.values.panelPath = argv[++i] || '';
+    else if (arg.startsWith('--mode=')) out.values.mode = arg.slice('--mode='.length);
+    else if (arg === '--mode') out.values.mode = argv[++i] || '';
+    else if (arg.startsWith('--account-id=')) out.values.accountId = arg.slice('--account-id='.length);
+    else if (arg === '--account-id') out.values.accountId = argv[++i] || '';
+    else if (arg === '--reset-password') out.flags.add('reset-password');
     else {
       fail(`Unknown option: ${arg}`);
       process.exit(2);
@@ -109,11 +116,15 @@ Usage:
 
 Options:
   --password <value>     Use a specific panel password (otherwise generated)
+  --reset-password       With an existing panel, reset its password
+  --mode <mode>          update | new-edge | new-panel | replace-panel | fresh
+  --account-id <id>      Select a specific Cloudflare account
   --kv-id <id>           Reuse an existing CV_KV namespace id
   --edge-name <name>     Edge Worker name (otherwise generated)
   --panel-name <name>    Panel Worker name (otherwise generated)
   --panel-path <path>    Secret panel path, e.g. /c-abc123 (otherwise generated)
   --save-secrets         Write the generated password to cv-secrets.txt (0600)
+  --yes, -y              Accept the smart default (non-interactive)
   --dry-run              Print the plan without creating or deploying anything
   --no-browser           Do not open the Cloudflare token page automatically
   --help                 Show this help
@@ -484,49 +495,345 @@ async function setSecret(configPath, name, value) {
   return status;
 }
 
+let apiToken = process.env.CLOUDFLARE_API_TOKEN || '';
+let accountId = process.env.CLOUDFLARE_ACCOUNT_ID || '';
+
+function wait(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function captureAuth() {
+  if (!apiToken) {
+    const result = runWrangler(['auth', 'token']);
+    if (result.status === 0) {
+      const line = result.stdout.trim().split('\n').filter(Boolean).pop() || '';
+      if (line) apiToken = line;
+    }
+  }
+  if (apiToken) process.env.CLOUDFLARE_API_TOKEN = apiToken;
+
+  if (!accountId) {
+    const who = runWrangler(['whoami']);
+    const match = /[0-9a-f]{32}/i.exec(who.stdout + who.stderr);
+    if (match) accountId = match[0];
+  }
+  if (accountId) process.env.CLOUDFLARE_ACCOUNT_ID = accountId;
+}
+
+async function cfApi(path, method = 'GET') {
+  if (!apiToken || !accountId) return null;
+  const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}${path}`, {
+    method,
+    headers: { Authorization: `Bearer ${apiToken}` }
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || data.success === false) return null;
+  return data;
+}
+
+async function listWorkers() {
+  const data = await cfApi('/workers/scripts');
+  if (!data) return [];
+  return (data.result || []).map((item) => item.id).filter(Boolean);
+}
+
+async function deleteWorker(name) {
+  const data = await cfApi(`/workers/scripts/${encodeURIComponent(name)}`, 'DELETE');
+  return Boolean(data);
+}
+
+async function kvGet(kvId, key) {
+  const result = runWrangler(['kv', 'key', 'get', key, '--namespace-id', kvId, '--remote', '--text']);
+  if (result.status !== 0) return null;
+  return result.stdout.trim();
+}
+
+async function kvPut(kvId, key, value) {
+  const path = `/tmp/cv-kv-${process.pid}-${Date.now()}.json`;
+  writeFileSync(path, value);
+  const result = runWrangler(['kv', 'key', 'put', key, '--path', path, '--namespace-id', kvId, '--remote']);
+  try { chmodSync(path, 0o600); } catch {}
+  return result.status === 0;
+}
+
+function deriveSubdomain(url) {
+  try {
+    const host = new URL(url).hostname;
+    const parts = host.split('.');
+    return parts.length >= 4 ? parts.slice(-3).join('.') : host;
+  } catch { return ''; }
+}
+
+function migrateInstall(raw) {
+  if (!raw || typeof raw !== 'object') return { panels: [], edge: null, kvId: '' };
+  if (Array.isArray(raw.panels)) {
+    return {
+      version: 2,
+      kvId: raw.kvId || '',
+      edge: raw.edge && raw.edge.name ? raw.edge : null,
+      panels: raw.panels.filter((p) => p && p.name),
+      workersSubdomain: raw.workersSubdomain || '',
+      installedAt: raw.installedAt || '',
+      edgeName: raw.edgeName || raw.edge?.name || '',
+      edgeHost: raw.edgeHost || raw.edge?.host || '',
+      panelName: raw.panelName || raw.panels?.[0]?.name || '',
+      panelUrl: raw.panelUrl || raw.panels?.[0]?.url || '',
+      panelPath: raw.panelPath || raw.panels?.[0]?.path || ''
+    };
+  }
+  const panels = raw.panelName ? [{
+    name: raw.panelName,
+    url: raw.panelUrl || '',
+    path: raw.panelPath || ''
+  }] : [];
+  return {
+    version: 2,
+    kvId: raw.kvId || '',
+    edge: raw.edgeName ? { name: raw.edgeName, host: raw.edgeHost || '' } : null,
+    panels,
+    workersSubdomain: deriveSubdomain(raw.panelUrl || ''),
+    installedAt: raw.installedAt || '',
+    edgeName: raw.edgeName || '',
+    edgeHost: raw.edgeHost || '',
+    panelName: raw.panelName || '',
+    panelUrl: raw.panelUrl || '',
+    panelPath: raw.panelPath || ''
+  };
+}
+
 function loadInstall() {
-  if (!existsSync(INSTALL_FILE)) return {};
-  try { return JSON.parse(readFileSync(INSTALL_FILE, 'utf8')); } catch { return {}; }
+  if (!existsSync(INSTALL_FILE)) return migrateInstall({});
+  try { return migrateInstall(JSON.parse(readFileSync(INSTALL_FILE, 'utf8'))); } catch { return migrateInstall({}); }
+}
+
+function saveInstall(reg) {
+  const first = reg.panels?.[0] || {};
+  const payload = {
+    version: 2,
+    kvId: reg.kvId,
+    edge: reg.edge,
+    panels: reg.panels,
+    workersSubdomain: reg.workersSubdomain || deriveSubdomain(first.url || reg.edge?.host || ''),
+    installedAt: reg.installedAt || new Date().toISOString(),
+    edgeName: reg.edge?.name || '',
+    edgeHost: reg.edge?.host || '',
+    panelName: first.name || '',
+    panelUrl: first.url || '',
+    panelPath: first.path || ''
+  };
+  writeFileSync(INSTALL_FILE, JSON.stringify(payload, null, 2));
+  return payload;
+}
+
+async function checkEdge(host) {
+  if (!host) return { state: 'unknown' };
+  try {
+    const response = await fetch(`https://${host}/`, { signal: AbortSignal.timeout(10000) });
+    return { state: response.status === 200 ? 'healthy' : 'unhealthy', status: response.status };
+  } catch {
+    return { state: 'unreachable' };
+  }
+}
+
+async function checkPanel(panel) {
+  if (!panel?.url || !panel?.path) return { state: 'unknown' };
+  try {
+    const response = await fetch(`${panel.url.replace(/\/$/, '')}${panel.path}/api/health`, {
+      signal: AbortSignal.timeout(10000)
+    });
+    const data = await response.json().catch(() => ({}));
+    return { state: response.ok && data.ok ? 'healthy' : 'unhealthy', status: response.status };
+  } catch {
+    return { state: 'unreachable' };
+  }
+}
+
+function panelConfig(name, path, edgeHost, kvId) {
+  return template(join(PANEL_DIR, 'wrangler.toml.example'), {
+    __PANEL_NAME__: name,
+    __KV_ID__: kvId,
+    __PANEL_PATH__: path,
+    __EDGE_HOST__: edgeHost
+  });
+}
+
+function edgeConfig(name, kvId) {
+  return template(join(EDGE_DIR, 'wrangler.toml.example'), {
+    __EDGE_NAME__: name,
+    __KV_ID__: kvId
+  });
+}
+
+async function deployEdge(name, kvId) {
+  writeFileSync(EDGE_CONFIG, edgeConfig(name, kvId));
+  const result = await deploy(EDGE_CONFIG, 'Edge Worker');
+  if (!result.ok) return { ok: false, name, host: '', url: '' };
+  const host = result.url ? new URL(result.url).hostname : '';
+  await wait(2500);
+  const health = await checkEdge(host);
+  return { ok: true, name, host, url: result.url, health };
+}
+
+async function deployPanel(name, path, edgeHost, kvId, options = {}) {
+  if (!path || !path.startsWith('/') || path === '/' || path.includes('//') || !/^\/[A-Za-z0-9._~/-]+$/.test(path)) path = `/c-${randHex(8)}`;
+  writeFileSync(PANEL_CONFIG, panelConfig(name, path, edgeHost, kvId));
+  const result = await deploy(PANEL_CONFIG, `Panel Worker (${name})`);
+  if (!result.ok) return { ok: false, name, path, url: '' };
+  const url = result.url || '';
+  if (options.setSecrets) {
+    if ((await setSecret(PANEL_CONFIG, 'PANEL_PASSWORD', options.password)) !== 0) return { ok: false, name, path, url };
+    if ((await setSecret(PANEL_CONFIG, 'SESSION_SECRET', randHex(32))) !== 0) return { ok: false, name, path, url };
+  }
+  if (url) {
+    await wait(1500);
+    const health = await checkPanel({ url, path });
+    if (health.state !== 'healthy') warn(`Panel ${name} is ${health.state}; open it to check.`);
+  }
+  return { ok: true, name, path, url };
+}
+
+async function createKv(title) {
+  const result = runWrangler(['kv', 'namespace', 'create', title]);
+  const output = result.stdout + result.stderr;
+  const match = /id\s*=\s*"([^"]+)"/.exec(output) || /"id"\s*:\s*"([^"]+)"/.exec(output);
+  return match ? match[1] : '';
+}
+
+async function syncState(kvId, newHost) {
+  const raw = await kvGet(kvId, 'panel:state');
+  if (!raw) return false;
+  let state;
+  try { state = JSON.parse(raw); } catch { return false; }
+  const oldHost = state.settings?.edgeHost || '';
+  state = normalizeState(state, { EDGE_HOST: newHost });
+  state.settings.edgeHost = newHost;
+  state.settings.defaultAlpn = ['http/1.1'];
+  for (const node of state.nodes || []) {
+    node.security.alpn = ['http/1.1'];
+    if (node.address.mode === 'domain' && node.address.value) {
+      if (!node.security.sni) node.security.sni = node.address.value;
+      if (!node.security.host) node.security.host = node.address.value;
+    } else {
+      if (!node.security.sni || node.security.sni === oldHost) node.security.sni = newHost;
+      if (!node.security.host || node.security.host === oldHost) node.security.host = newHost;
+    }
+    if (node.address.mode === 'workersdev' && node.address.value === oldHost) node.address.value = '';
+  }
+  state.rev = (state.rev || 1) + 1;
+  state.updatedAt = new Date().toISOString();
+  addAudit(state, 'installer', 'edge.update', `Edge host set to ${newHost}`);
+  const config = buildEdgeConfig(state);
+  config.rev = state.rev + 1;
+  state.lastPublishedAt = config.publishedAt;
+  const okState = await kvPut(kvId, 'panel:state', JSON.stringify(state, null, 2));
+  const okConfig = await kvPut(kvId, 'edge:config', JSON.stringify(config, null, 2));
+  return okState && okConfig;
+}
+
+async function detectExisting(reg) {
+  const workers = await listWorkers();
+  const panelNames = [...new Set([
+    ...(reg.panels || []).map((p) => p.name),
+    ...workers.filter((name) => name.startsWith('cv-panel-'))
+  ])];
+  const edgeNames = [...new Set([
+    ...(reg.edge?.name ? [reg.edge.name] : []),
+    ...workers.filter((name) => name.startsWith('cv-edge-'))
+  ])];
+  const subdomain = reg.workersSubdomain || deriveSubdomain(reg.panels?.[0]?.url || reg.edge?.host || '');
+  const panels = panelNames.map((name) => {
+    const known = (reg.panels || []).find((p) => p.name === name);
+    return known || {
+      name,
+      url: subdomain ? `https://${name}.${subdomain}` : '',
+      path: ''
+    };
+  });
+  const edges = edgeNames.map((name) => {
+    const known = reg.edge?.name === name ? reg.edge : null;
+    return known || { name, host: subdomain ? `${name}.${subdomain}` : '' };
+  });
+  const panelHealth = await Promise.all(panels.map(checkPanel));
+  const edgeHealth = await Promise.all(edges.map((edge) => checkEdge(edge.host)));
+  return { workers, panels, edges, panelHealth, edgeHealth, subdomain };
+}
+
+async function chooseMode(reg, detected, args) {
+  const valid = ['install', 'update', 'new-edge', 'new-panel', 'replace-panel', 'fresh'];
+  if (args.values.mode) {
+    if (!valid.includes(args.values.mode)) {
+      fail(`Unknown mode: ${args.values.mode}. Use ${valid.join(', ')}.`);
+      process.exit(2);
+    }
+    return args.values.mode;
+  }
+  if (!detected.panels.length && !detected.edges.length) return 'install';
+
+  const panelHealthy = detected.panelHealth.some((h) => h.state === 'healthy');
+  const edgeHealthy = detected.edgeHealth.some((h) => h.state === 'healthy');
+  const auto = !panelHealthy ? 'replace-panel' : (!edgeHealthy ? 'new-edge' : 'update');
+
+  if (args.flags.has('yes') || !process.stdin.isTTY) return auto;
+
+  say('');
+  say(`${C.bold}Existing installation found${C.reset}`);
+  say('');
+  detected.panels.forEach((panel, i) => {
+    const health = detected.panelHealth[i]?.state || 'unknown';
+    say(`  Panel: ${panel.name}${panel.path ? `  ${panel.url}${panel.path}/` : ''}  [${health}]`);
+  });
+  detected.edges.forEach((edge, i) => {
+    const health = detected.edgeHealth[i]?.state || 'unknown';
+    say(`  Edge:  ${edge.name}  ${edge.host || '(unknown host)'}  [${health}]`);
+  });
+  say('');
+  say(`${C.bold}What do you want to do?${C.reset}`);
+  say('  1) Update the existing panel/edge code and keep data + password' + (auto === 'update' ? `  ${C.green}(recommended)${C.reset}` : ''));
+  say('  2) Keep the panel, create a NEW edge, and point the panel to it' + (auto === 'new-edge' ? `  ${C.green}(recommended)${C.reset}` : ''));
+  say('  3) Keep everything and ADD a second panel (same data)');
+  say('  4) Replace the panel: delete old panel(s), make a new one, keep edge/data' + (auto === 'replace-panel' ? `  ${C.green}(recommended)${C.reset}` : ''));
+  say('  5) Fresh install: new KV, delete old CV Workers (data lost)');
+  say('  6) Cancel');
+  const defaultChoice = auto === 'update' ? 1 : auto === 'new-edge' ? 2 : 4;
+  const answer = await promptLine(`Choose [1-6, default ${defaultChoice}]: `);
+  const choice = !answer ? defaultChoice : Number(answer);
+  if (choice === 1) return 'update';
+  if (choice === 2) return 'new-edge';
+  if (choice === 3) return 'new-panel';
+  if (choice === 4) return 'replace-panel';
+  if (choice === 5) return 'fresh';
+  process.exit(0);
+}
+
+function panelLink(panel) {
+  return panel.url && panel.path ? `${panel.url.replace(/\/$/, '')}${panel.path}/` : panel.url || '';
+}
+
+function printPanels(panels) {
+  for (const panel of panels) {
+    say(`  ${panel.name}: ${panelLink(panel) || '(URL not detected)'}`);
+  }
 }
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.flags.has('help')) return help();
-
-  const previous = loadInstall();
-  const edgeName = args.values.edgeName || previous.edgeName || `cv-edge-${randHex(3)}`;
-  const panelName = args.values.panelName || previous.panelName || `cv-panel-${randHex(3)}`;
-  let panelPath = (args.values.panelPath || previous.panelPath || `/c-${randHex(8)}`).replace(/\/+$/, '');
-  if (!panelPath.startsWith('/')) panelPath = `/${panelPath}`;
-  if (panelPath === '/' || panelPath.includes('//') || !/^\/[A-Za-z0-9._~/-]+$/.test(panelPath)) {
-    fail('Panel path must be a non-root path using only letters, numbers, dot, underscore, tilde, slash, and hyphen.');
-    process.exit(1);
-  }
-  const password = args.values.password || randomPassword();
-  const saveSecrets = args.flags.has('save-secrets');
-  const dryRun = args.flags.has('dry-run');
   noBrowser = args.flags.has('no-browser');
-
-  if (password.length < 12 || /[\r\n]/.test(password)) {
-    fail('Password must be at least 12 characters and contain no newlines.');
-    process.exit(1);
-  }
-  if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(edgeName) || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(panelName)) {
-    fail('Worker names must be lowercase letters, numbers, or hyphens, start with a letter/number, and be at most 63 characters.');
-    process.exit(1);
-  }
+  if (args.values.accountId) accountId = args.values.accountId;
+  const dryRun = args.flags.has('dry-run');
 
   say('');
   say(`${C.bold}${C.blue}CV${C.reset} ${C.dim}— private VLESS-over-Workers relay + hidden panel${C.reset}`);
   say('');
 
+  const reg = loadInstall();
+
   if (dryRun) {
     say(`${C.bold}Plan${C.reset}`);
-    say(`  KV namespace:  CV_KV (reuse if it exists)`);
-    say(`  Edge Worker:   ${edgeName}`);
-    say(`  Panel Worker:  ${panelName}`);
-    say(`  Panel path:    ${panelPath}`);
-    say(`  Password:      ${password}`);
+    say(`  Existing KV:   ${reg.kvId || '(none)'}`);
+    say(`  Existing edge: ${reg.edge?.name || '(none)'}`);
+    say(`  Existing panels: ${(reg.panels || []).map((p) => p.name).join(', ') || '(none)'}`);
+    say(`  Mode:          ${args.values.mode || 'auto (detected after auth)'}`);
     say(`  Output file:   ${INSTALL_FILE}`);
     say('');
     return;
@@ -542,100 +849,250 @@ async function main() {
   step(2, 7, 'Checking Wrangler and Cloudflare authentication…');
   const version = runWrangler(['--version']);
   if (version.status !== 0) {
-    fail('Wrangler is not available. Run `npm install` or install it globally.');
+    fail('Wrangler is not available.');
     say((version.stderr || version.stdout).trim());
     process.exit(1);
   }
   ok(version.stdout.trim().split('\n')[0] || 'wrangler available');
   if (!(await ensureLogin())) process.exit(1);
+  await captureAuth();
   ok('Cloudflare authentication is ready');
 
-  step(3, 7, 'Preparing the KV namespace…');
-  const kvId = await ensureKv(args.values.kvId || previous.kvId);
-  if (!kvId) process.exit(1);
-
-  step(4, 7, 'Deploying the edge Worker…');
-  const edgeToml = template(join(EDGE_DIR, 'wrangler.toml.example'), {
-    __EDGE_NAME__: edgeName,
-    __KV_ID__: kvId
-  });
-  writeFileSync(EDGE_CONFIG, edgeToml);
-  const edge = await deploy(EDGE_CONFIG, 'Edge Worker');
-  if (!edge.ok) process.exit(1);
-  const edgeHost = edge.url ? new URL(edge.url).hostname : '';
-  if (!edgeHost) {
-    fail('Could not determine the edge hostname. Open the Cloudflare dashboard, copy the Worker URL, and set it in the panel Settings.');
+  step(3, 7, 'Inspecting existing installation…');
+  const detected = await detectExisting(reg);
+  if (detected.panels.length) {
+    say(`${C.dim}Panels:${C.reset}`);
+    detected.panels.forEach((p, i) => say(`  ${p.name} [${detected.panelHealth[i]?.state || 'unknown'}] ${panelLink(p)}`));
   }
+  if (detected.edges.length) {
+    say(`${C.dim}Edges:${C.reset}`);
+    detected.edges.forEach((e, i) => say(`  ${e.name} [${detected.edgeHealth[i]?.state || 'unknown'}] ${e.host}`));
+  }
+  if (!detected.panels.length && !detected.edges.length) ok('No existing panel/edge found');
+  const mode = await chooseMode(reg, detected, args);
 
-  step(5, 7, 'Deploying the hidden panel…');
-  const panelToml = template(join(PANEL_DIR, 'wrangler.toml.example'), {
-    __PANEL_NAME__: panelName,
-    __KV_ID__: kvId,
-    __PANEL_PATH__: panelPath,
-    __EDGE_HOST__: edgeHost
-  });
-  writeFileSync(PANEL_CONFIG, panelToml);
-  const panel = await deploy(PANEL_CONFIG, 'Panel Worker');
-  if (!panel.ok) process.exit(1);
-
-  step(6, 7, 'Setting the panel password and session secret…');
-  if ((await setSecret(PANEL_CONFIG, 'PANEL_PASSWORD', password)) !== 0) {
-    fail('Could not set PANEL_PASSWORD.');
+  const password = args.values.password || randomPassword();
+  if (password.length < 12 || /[\r\n]/.test(password)) {
+    fail('Password must be at least 12 characters and contain no newlines.');
     process.exit(1);
   }
-  const sessionSecret = randHex(32);
-  if ((await setSecret(PANEL_CONFIG, 'SESSION_SECRET', sessionSecret)) !== 0) {
-    fail('Could not set SESSION_SECRET.');
-    process.exit(1);
+
+  let kvId = args.values.kvId || (mode === 'fresh' ? '' : reg.kvId);
+  if (!kvId) {
+    step(4, 7, 'Preparing the KV namespace…');
+    kvId = mode === 'fresh' ? await createKv(`CV_KV_${randHex(4)}`) : await ensureKv();
+    if (!kvId) process.exit(1);
+  } else {
+    ok(`Using KV namespace ${kvId}`);
   }
-  ok('Secrets set');
+
+  if (args.values.password && !args.flags.has('reset-password') && ['update', 'new-edge', 'new-panel'].includes(mode) && (reg.panels || []).length) {
+    warn('Existing panel password is kept. Use --reset-password to apply --password.');
+  }
+
+  let edge = reg.edge ? { ...reg.edge } : null;
+  let panels = (reg.panels || []).map((p) => ({ ...p }));
+  let newPassword = false;
+
+  const newEdgeName = async (existing = []) => {
+    for (let i = 0; i < 8; i++) {
+      const name = `cv-edge-${randHex(3)}`;
+      if (!existing.includes(name)) return name;
+    }
+    return `cv-edge-${randHex(5)}`;
+  };
+
+  if (mode === 'install' || mode === 'fresh') {
+    if (mode === 'fresh') {
+      if (!args.flags.has('yes')) {
+        const answer = await promptLine('Delete ALL existing cv-panel-* and cv-edge-* Workers and create a fresh KV? Data will be lost. [y/N]: ');
+        if (!/^y/i.test(answer)) process.exit(0);
+      }
+      for (const panel of detected.panels) {
+        if (await deleteWorker(panel.name)) ok(`Deleted panel ${panel.name}`);
+        else warn(`Could not delete panel ${panel.name}`);
+      }
+      for (const oldEdge of detected.edges) {
+        if (await deleteWorker(oldEdge.name)) ok(`Deleted edge ${oldEdge.name}`);
+        else warn(`Could not delete edge ${oldEdge.name}`);
+      }
+    }
+    step(5, 7, 'Deploying a new edge…');
+    let deployed = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const name = args.values.edgeName || await newEdgeName(detected.workers);
+      deployed = await deployEdge(name, kvId);
+      if (deployed.ok && deployed.health.state === 'healthy') break;
+      warn(`Edge ${name} is ${deployed.health?.state || 'unhealthy'} (${deployed.health?.status || 'no response'}).`);
+      if (attempt === 0) warn('Cloudflare may have quarantined that name; trying another fresh name…');
+    }
+    if (!deployed?.ok || deployed.health.state !== 'healthy') {
+      fail('Could not deploy a healthy edge. Cloudflare may be blocking this account/Worker.');
+      process.exit(1);
+    }
+    edge = { name: deployed.name, host: deployed.host };
+    ok(`Edge: https://${edge.host}`);
+
+    const panelName = args.values.panelName || `cv-panel-${randHex(3)}`;
+    let panelPath = args.values.panelPath || `/c-${randHex(8)}`;
+    if (!panelPath.startsWith('/')) panelPath = `/${panelPath}`;
+    if (panelPath === '/' || !/^\/[A-Za-z0-9._~/-]+$/.test(panelPath)) { fail('Invalid panel path.'); process.exit(1); }
+    const panel = await deployPanel(panelName, panelPath, edge.host, kvId, { setSecrets: true, password });
+    if (!panel.ok) process.exit(1);
+    panels = [panel];
+    newPassword = true;
+    await syncState(kvId, edge.host).catch(() => {});
+  } else if (mode === 'update') {
+    step(5, 7, 'Updating the existing edge…');
+    if (!edge?.name) {
+      fail('No existing edge to update. Use --mode new-edge or install.');
+      process.exit(1);
+    }
+    let deployed = await deployEdge(edge.name, kvId);
+    if (!deployed.ok || deployed.health.state !== 'healthy') {
+      warn(`Existing edge ${edge.name} is not healthy (${deployed.health?.state || 'unhealthy'}). Creating a fresh edge instead.`);
+      const name = await newEdgeName(detected.workers);
+      deployed = await deployEdge(name, kvId);
+      if (!deployed.ok || deployed.health.state !== 'healthy') {
+        fail('Fresh edge is still unhealthy. Use --mode fresh or check Cloudflare account status.');
+        process.exit(1);
+      }
+    }
+    edge = { name: deployed.name, host: deployed.host };
+    ok(`Edge: https://${edge.host}`);
+
+    step(6, 7, 'Updating the existing panel code…');
+    if (!panels.length) {
+      const panelName = `cv-panel-${randHex(3)}`;
+      const panelPath = `/c-${randHex(8)}`;
+      const panel = await deployPanel(panelName, panelPath, edge.host, kvId, { setSecrets: true, password });
+      if (!panel.ok) process.exit(1);
+      panels = [panel];
+      newPassword = true;
+    } else {
+      const updated = [];
+      for (const panel of panels) {
+        const deployedPanel = await deployPanel(panel.name, panel.path || `/c-${randHex(8)}`, edge.host, kvId, {
+          setSecrets: args.flags.has('reset-password'),
+          password
+        });
+        if (!deployedPanel.ok) process.exit(1);
+        updated.push({ ...panel, url: deployedPanel.url || panel.url, path: deployedPanel.path });
+      }
+      panels = updated;
+      newPassword = args.flags.has('reset-password');
+    }
+    await syncState(kvId, edge.host).catch(() => {});
+  } else if (mode === 'new-edge') {
+    step(5, 7, 'Creating a new edge while keeping the panel/data…');
+    let deployed = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const name = await newEdgeName(detected.workers);
+      deployed = await deployEdge(name, kvId);
+      if (deployed.ok && deployed.health.state === 'healthy') break;
+      warn(`New edge ${name} is ${deployed.health?.state || 'unhealthy'}; trying another name…`);
+    }
+    if (!deployed?.ok || deployed.health.state !== 'healthy') {
+      fail('Could not create a healthy edge. Cloudflare may be blocking this account.');
+      process.exit(1);
+    }
+    edge = { name: deployed.name, host: deployed.host };
+    ok(`Edge: https://${edge.host}`);
+
+    if (!panels.length) {
+      const panel = await deployPanel(`cv-panel-${randHex(3)}`, `/c-${randHex(8)}`, edge.host, kvId, { setSecrets: true, password });
+      if (!panel.ok) process.exit(1);
+      panels = [panel];
+      newPassword = true;
+    } else {
+      for (const panel of panels) {
+        const refreshed = await deployPanel(panel.name, panel.path, edge.host, kvId);
+        if (!refreshed.ok) process.exit(1);
+        panel.url = refreshed.url || panel.url;
+        panel.path = refreshed.path || panel.path;
+      }
+    }
+    await syncState(kvId, edge.host).catch(() => {});
+  } else if (mode === 'new-panel') {
+    step(5, 7, 'Adding a second panel…');
+    if (!edge?.name) {
+      fail('No edge found. Use --mode fresh or install first.');
+      process.exit(1);
+    }
+    const panelName = args.values.panelName || `cv-panel-${randHex(3)}`;
+    let panelPath = args.values.panelPath || `/c-${randHex(8)}`;
+    if (!panelPath.startsWith('/')) panelPath = `/${panelPath}`;
+    if (panelPath === '/' || !/^\/[A-Za-z0-9._~/-]+$/.test(panelPath)) { fail('Invalid panel path.'); process.exit(1); }
+    const panel = await deployPanel(panelName, panelPath, edge.host, kvId, { setSecrets: true, password });
+    if (!panel.ok) process.exit(1);
+    panels.push(panel);
+    newPassword = true;
+  } else if (mode === 'replace-panel') {
+    step(5, 7, 'Replacing the panel…');
+    if (!edge?.name) {
+      fail('No edge found. Use --mode fresh or install first.');
+      process.exit(1);
+    }
+    if (!args.flags.has('yes')) {
+      const answer = await promptLine('Delete the existing panel Worker(s) and create a new one? [y/N]: ');
+      if (!/^y/i.test(answer)) process.exit(0);
+    }
+    const panelName = args.values.panelName || `cv-panel-${randHex(3)}`;
+    let panelPath = args.values.panelPath || `/c-${randHex(8)}`;
+    if (!panelPath.startsWith('/')) panelPath = `/${panelPath}`;
+    if (panelPath === '/' || !/^\/[A-Za-z0-9._~/-]+$/.test(panelPath)) { fail('Invalid panel path.'); process.exit(1); }
+    const panel = await deployPanel(panelName, panelPath, edge.host, kvId, { setSecrets: true, password });
+    if (!panel.ok) process.exit(1);
+    for (const oldPanel of panels) {
+      if (await deleteWorker(oldPanel.name)) ok(`Deleted old panel ${oldPanel.name}`);
+      else warn(`Could not delete ${oldPanel.name}; it may remain in Cloudflare.`);
+    }
+    panels = [panel];
+    newPassword = true;
+  }
 
   step(7, 7, 'Saving installation details…');
-  const panelUrl = panel.url || '';
-  const panelLink = panelUrl ? `${panelUrl}${panelPath}/` : `(open the Cloudflare dashboard → Workers → ${panelName})`;
-  const install = {
-    edgeName,
-    panelName,
-    edgeHost,
-    panelUrl,
-    panelPath,
+  const saved = saveInstall({
     kvId,
+    edge,
+    panels,
+    workersSubdomain: detected.subdomain || deriveSubdomain(panels[0]?.url || ''),
     installedAt: new Date().toISOString()
-  };
-  writeFileSync(INSTALL_FILE, JSON.stringify(install, null, 2));
+  });
   ok(`Saved ${INSTALL_FILE}`);
 
-  if (saveSecrets) {
+  if (newPassword && args.flags.has('save-secrets')) {
     const secretPath = join(ROOT, 'cv-secrets.txt');
-    writeFileSync(secretPath, `Panel: ${panelLink}\nPassword: ${password}\n`, { mode: 0o600 });
+    writeFileSync(secretPath, `Panel: ${panelLink(panels[0])}\nPassword: ${password}\n`, { mode: 0o600 });
     try { chmodSync(secretPath, 0o600); } catch {}
     ok(`Password saved to ${secretPath}`);
   }
 
   say('');
-  say(`${C.green}${C.bold}Installation complete.${C.reset}`);
+  say(`${C.green}${C.bold}Done — mode: ${mode}${C.reset}`);
   say('');
   say(`${C.bold}Panel${C.reset}`);
-  say(`  ${panelLink}`);
+  printPanels(panels);
+  if (newPassword) {
+    say('');
+    say(`${C.bold}Password (new)${C.reset}`);
+    say(`  ${password}`);
+  } else {
+    say('');
+    say(`${C.dim}Password unchanged. Existing panel secrets were kept.${C.reset}`);
+  }
   say('');
-  say(`${C.bold}Password${C.reset}`);
-  say(`  ${password}`);
-  say('');
-  say(`${C.bold}Edge host${C.reset} ${C.dim}(set automatically)${C.reset}`);
-  say(`  ${edgeHost || '(not detected — set it in Settings)'}`);
+  say(`${C.bold}Edge host${C.reset}`);
+  say(`  ${edge?.host || '(not set)'}`);
   say('');
   say(`${C.bold}Next${C.reset}`);
   say('  1. Open the panel and sign in.');
-  say('  2. Nodes → New node → choose workers.dev, a custom domain, or an IP.');
-  say('  3. Users → New user → copy the V2rayNG subscription URL.');
-  say('  4. Publish. The edge picks up the config within ~30 seconds.');
-  say('  5. In V2rayNG: Subscription settings → + → paste → Update.');
+  say('  2. Home → Create my server.');
+  say('  3. Copy the subscription/QR into V2rayNG.');
+  say('  4. For Chrome/Android: enable DNS DoH and Block UDP 443 (QUIC).');
   say('');
-  say(`${C.dim}workers.dev cannot use ECH. Add a custom domain on Cloudflare and`);
-  say(`recreate the node in domain mode for the strongest stealth.${C.reset}`);
-  say('');
-  say(`${C.dim}Keep the panel URL and password private. Re-running the installer`);
-  say(`reuses the KV namespace and worker names, and resets the password.${C.reset}`);
+  say(`${C.dim}Keep the panel URL and password private. workers.dev cannot use ECH;`);
+  say(`Cloudflare-hosted destinations still need an upstream relay/VPS.${C.reset}`);
   say('');
 }
 

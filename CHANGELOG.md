@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0 — 2026-11-26
+
+- **Smart installer:** detects existing panels/edges from `.cv-install.json` and the Cloudflare account, health-checks each, and offers keep / new edge / add panel / replace panel / fresh install. Picks a health-based default and supports `--yes`.
+- **Modes:** `--mode update`, `new-edge`, `new-panel`, `replace-panel`, `fresh`; plus `--account-id`, `--reset-password`, and `--dry-run` showing the current registry.
+- **Password safety:** update/new-edge/new-panel keep existing panel secrets. New or replaced panels get a new password; `--reset-password` rotates deliberately.
+- **No broken edges:** update mode verifies edge health and automatically falls back to a fresh name if the old Worker is quarantined. Fresh mode deletes old `cv-*` Workers only after confirmation and creates a new KV.
+- **Panel UI:** recommended-settings badges (443, TLS, ALPN `http/1.1`, early data 2048, chrome fingerprint) and a Chrome/Telegram DNS/QUIC fix card on the link page.
+- **README:** documents the installer menu, modes, and the Android/Chrome UDP/QUIC setup.
+
 ## 1.1.1 — 2026-11-26
 
 - **Fix the 1101 relay failure:** the edge hot path is now fully self-contained (no shared parser import). The Worker no longer gets disabled after a VLESS session.

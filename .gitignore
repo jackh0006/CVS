@@ -2,6 +2,7 @@ node_modules/
 .wrangler/
 apps/edge/wrangler.generated.toml
 apps/panel/wrangler.generated.toml
+apps/panel/wrangler.panel*.toml
 .cv-install.json
 cv-secrets.txt
 .DS_Store

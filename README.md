@@ -175,16 +175,16 @@ Windows also has `install.cmd` and `install.ps1`. The installer pins **Wrangler 
 CV_WRANGLER_VERSION=latest node scripts/install.mjs
 ```
 
-The installer:
+The installer first **detects what already exists** — from `.cv-install.json`, your Cloudflare account (`cv-panel-*`, `cv-edge-*`), and a live health check — then offers the right choices:
 
-1. Checks Node, Wrangler, and Cloudflare authentication.
-2. Reuses or creates the **CV_KV** namespace.
-3. Deploys the edge Worker.
-4. Deploys the panel Worker with a **random name and secret path**.
-5. Sets `PANEL_PASSWORD` and `SESSION_SECRET`.
-6. Prints the **panel URL**, password, and edge host.
+1. **Update** the existing panel and edge, keeping data and the panel password *(recommended when both are healthy)*.
+2. Keep the panel, create a **new edge**, and point the panel at it *(recommended when the edge is unhealthy)*.
+3. Keep everything and **add a second panel** (same KV/data).
+4. **Replace the panel**: deploy a new one first, then delete the old panel(s); edge/data kept *(recommended when the panel is unhealthy)*.
+5. **Fresh install**: new KV and new Workers; old `cv-*` Workers are deleted after confirmation.
+6. Cancel.
 
-Example output:
+On a first run it just installs. Example output:
 
 ```
 Installation complete.
@@ -192,7 +192,7 @@ Installation complete.
 Panel
   https://cv-panel-1a2b3c.username.workers.dev/c-9f8e7d6c5b4a3210/
 
-Password
+Password (new)
   Xk7Qm2Np9Rt4Vw8Y
 
 Edge host
@@ -205,12 +205,15 @@ Useful flags:
 
 ```bash
 node scripts/install.mjs --dry-run
+node scripts/install.mjs --mode update --yes
+node scripts/install.mjs --mode new-edge
 node scripts/install.mjs --password 'a-long-password' --save-secrets
 node scripts/install.mjs --kv-id <existing-id>
 node scripts/install.mjs --panel-path /c-mysecret
+node scripts/install.mjs --reset-password
 ```
 
-Re-running the installer reuses the KV namespace, Worker names, and panel path; it **resets the panel password**.
+`--mode` accepts `update`, `new-edge`, `new-panel`, `replace-panel`, or `fresh`. Without it, the installer picks a health-based default and asks. **Update, new-edge, and new-panel keep the existing panel password and secrets**; only new or replaced panels generate a new password. `--reset-password` rotates it deliberately. `--yes` accepts the smart default in scripts/CI.
 
 ---
 
@@ -263,6 +266,29 @@ vless://UUID@edge-host.workers.dev:443?encryption=none&security=tls&sni=edge-hos
 ```
 
 When the address is an IP, **SNI and Host must remain the domain Cloudflare serves**. A bare IP in SNI produces Cloudflare errors 1003/1016/525.
+
+---
+
+## Chrome/Android apps fail, but Telegram works
+
+This is the **UDP/DNS** limitation, not the node. Telegram uses TCP; Chrome and many apps use **QUIC (UDP 443)** and **UDP DNS**, which a Cloudflare Worker cannot relay.
+
+On the phone:
+
+1. **V2rayNG → Settings → DNS settings**
+   - **Enable local DNS**: ON
+   - **Remote DNS**: `https://1.1.1.1/dns-query`
+   - **Domain strategy**: `IPIfNonMatch`
+2. **V2rayNG → Routing settings**
+   - Enable **Block UDP 443** (QUIC)
+   - Keep **Bypass LAN** on
+3. **Android → Network & Internet → Private DNS**: **Off** (or Automatic)
+4. **Chrome → Privacy → Use secure DNS**: **Off** (or Automatic)
+5. Stop/start V2rayNG. Test `https://www.google.com` or `https://github.com` in incognito.
+
+Do **not** test `example.com` — it is itself hosted on Cloudflare, so a direct Worker cannot reach it. That is expected.
+
+If UDP-only apps (calls, games, some streaming) still fail, they need a UDP-capable VPS; a Worker cannot do UDP.
 
 ---
 
