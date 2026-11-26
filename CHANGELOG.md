@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.2 — 2026-11-26
+
+- The installer now passes a real stdin to Wrangler, so `wrangler login` works for KV and deploy operations.
+- If Wrangler still refuses a non-interactive operation, the installer prints the exact API-token link and scopes, and offers a hidden token prompt.
+- API tokens are accepted in-memory and never written to disk.
+- `CLOUDFLARE_ACCOUNT_ID` is documented for multi-account setups.
+- Clearer failure messages; no stack trace on auth errors.
+
 ## 1.0.1 — 2026-11-26
 
 - Fix `install.sh` resolving the parent directory when run as `bash install.sh` from the repository root.

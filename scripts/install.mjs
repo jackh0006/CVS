@@ -14,6 +14,7 @@
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
 // Piping the installer into `head`/`less` should exit quietly, not throw EPIPE.
@@ -115,10 +116,124 @@ Options:
   --dry-run              Print the plan without creating or deploying anything
   --help                 Show this help
 
+Cloudflare authorization:
+  The installer will use an existing \`wrangler login\`, or ask for an API token.
+  Create a token: https://dash.cloudflare.com/profile/api-tokens
+    Account -> Workers Scripts -> Edit
+    Account -> Workers KV Storage -> Edit
+    Account -> Account Settings -> Read
+    Zone -> Workers Routes -> Edit       (optional: custom domains)
+    Zone -> DNS -> Edit                  (optional: custom domains)
+    Zone -> Zone -> Read                 (optional: custom domains)
+
+  export CLOUDFLARE_API_TOKEN="..."
+  export CLOUDFLARE_ACCOUNT_ID="..."     # only if you have multiple accounts
+
 Environment:
-  CLOUDFLARE_API_TOKEN   Use a scoped API token instead of interactive login
-  CV_WRANGLER         Path to a specific wrangler binary
+  CLOUDFLARE_API_TOKEN   Scoped API token (recommended for scripts/CI)
+  CLOUDFLARE_ACCOUNT_ID  Select a specific account
+  CV_WRANGLER            Path to a specific wrangler binary
+  CV_WRANGLER_VERSION    Override the pinned Wrangler version
 `);
+}
+
+let tokenHelpShown = false;
+
+function tokenHelp() {
+  if (tokenHelpShown) return;
+  tokenHelpShown = true;
+  say('');
+  say(`${C.bold}Cloudflare API token${C.reset}`);
+  say(`  1. Open ${C.cyan}https://dash.cloudflare.com/profile/api-tokens${C.reset}`);
+  say('  2. Create Token → use the "Edit Cloudflare Workers" template, or a Custom Token.');
+  say('  3. Required permissions:');
+  say('       Account → Workers Scripts → Edit');
+  say('       Account → Workers KV Storage → Edit');
+  say('       Account → Account Settings → Read');
+  say('     Optional for custom domains:');
+  say('       Zone → Workers Routes → Edit');
+  say('       Zone → DNS → Edit');
+  say('       Zone → Zone → Read');
+  say('  4. Account resources: include your account. Zone resources: all zones (or yours).');
+  say('  5. Copy the token, then either paste it at the prompt below or run:');
+  say(`       ${C.dim}export CLOUDFLARE_API_TOKEN="..."${C.reset}`);
+  say(`       ${C.dim}export CLOUDFLARE_ACCOUNT_ID="..."   # multiple accounts only${C.reset}`);
+  say(`       ${C.dim}bash install.sh${C.reset}`);
+  say('');
+}
+
+function accountHelp() {
+  say('');
+  say(`${C.bold}Multiple Cloudflare accounts${C.reset}`);
+  say('  Set the account ID explicitly:');
+  say(`    ${C.dim}export CLOUDFLARE_ACCOUNT_ID="..."${C.reset}`);
+  say('  Find it in the dashboard URL after dash.cloudflare.com, or under Workers & Pages.');
+  say('');
+}
+
+function promptLine(question) {
+  return new Promise((resolve) => {
+    const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: true });
+    rl.question(question, (answer) => {
+      rl.close();
+      resolve(answer.trim());
+    });
+  });
+}
+
+async function requestAccountId() {
+  if (!process.stdin.isTTY) {
+    accountHelp();
+    return false;
+  }
+  accountHelp();
+  const accountId = await promptLine('Cloudflare account ID: ');
+  if (!accountId) return false;
+  process.env.CLOUDFLARE_ACCOUNT_ID = accountId;
+  return true;
+}
+
+function promptSecret(question) {
+  return new Promise((resolve) => {
+    const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: true });
+    const original = rl._writeToOutput.bind(rl);
+    rl._writeToOutput = (string) => {
+      if (string.includes('\n') || string.includes('\r')) original(string);
+      else process.stdout.write('*');
+    };
+    rl.question(question, (answer) => {
+      rl.close();
+      process.stdout.write('\n');
+      resolve(answer.trim());
+    });
+  });
+}
+
+function needsToken(result) {
+  return /non-interactive environment|CLOUDFLARE_API_TOKEN/i.test(`${result.stdout}\n${result.stderr}`);
+}
+
+function needsAccount(result) {
+  return /CLOUDFLARE_ACCOUNT_ID|more than one account|multiple accounts/i.test(`${result.stdout}\n${result.stderr}`);
+}
+
+async function requestToken() {
+  if (!process.stdin.isTTY) {
+    tokenHelp();
+    fail('This shell is non-interactive. Set CLOUDFLARE_API_TOKEN and rerun.');
+    return false;
+  }
+  tokenHelp();
+  const token = await promptSecret('Paste API token (hidden), or press Enter for browser login: ');
+  if (!token) return false;
+  process.env.CLOUDFLARE_API_TOKEN = token;
+  const who = runWrangler(['whoami']);
+  if (who.status === 0 && !/not logged in/i.test(who.stdout + who.stderr)) {
+    ok('Cloudflare API token accepted');
+    return true;
+  }
+  fail('Cloudflare rejected that token. Check the permissions and account resources.');
+  return false;
 }
 
 function findWrangler() {
@@ -143,6 +258,7 @@ function runWrangler(args, options = {}) {
   const result = spawnSync(WRANGLER.cmd, [...WRANGLER.prefix, ...args], {
     encoding: 'utf8',
     cwd: ROOT,
+    stdio: ['inherit', 'pipe', 'pipe'],
     ...options
   });
   return {
@@ -181,20 +297,38 @@ function extractWorkerUrl(text) {
   return matches.length ? matches[0].replace(/\/$/, '') : '';
 }
 
-function ensureLogin() {
+async function runWithTokenRetry(args) {
+  let result = runWrangler(args);
+  if (result.status !== 0 && needsToken(result)) {
+    const ready = await requestToken();
+    if (ready) result = runWrangler(args);
+  }
+  if (result.status !== 0 && needsAccount(result)) {
+    const ready = await requestAccountId();
+    if (ready) result = runWrangler(args);
+  }
+  return result;
+}
+
+async function ensureLogin() {
   const who = runWrangler(['whoami']);
   if (who.status === 0 && !/not logged in/i.test(who.stdout + who.stderr)) {
     return true;
   }
   if (process.env.CLOUDFLARE_API_TOKEN) {
-    fail('CLOUDFLARE_API_TOKEN is set but wrangler could not authenticate. Check the token permissions.');
+    fail('CLOUDFLARE_API_TOKEN is set but Wrangler could not authenticate. Check the token permissions.');
+    tokenHelp();
     return false;
   }
   if (!process.stdin.isTTY) {
-    fail('Not logged in to Cloudflare. Run `npx wrangler login` first, or set CLOUDFLARE_API_TOKEN.');
+    tokenHelp();
+    fail('Not logged in to Cloudflare, and this shell is non-interactive. Set CLOUDFLARE_API_TOKEN.');
     return false;
   }
-  warn('Not logged in. Opening the Cloudflare login flow…');
+  const ready = await requestToken();
+  if (ready) return true;
+
+  warn('No API token supplied. Opening the Cloudflare browser login…');
   const status = runWranglerInherit(['login']);
   if (status !== 0) {
     fail('Cloudflare login failed.');
@@ -203,10 +337,10 @@ function ensureLogin() {
   return true;
 }
 
-function ensureKv(desiredId) {
+async function ensureKv(desiredId) {
   if (desiredId) return desiredId;
 
-  const list = runWrangler(['kv', 'namespace', 'list']);
+  const list = await runWithTokenRetry(['kv', 'namespace', 'list']);
   if (list.status === 0) {
     const namespaces = parseJson(list.stdout) || [];
     const existing = namespaces.find((n) => n && n.title === 'CV_KV');
@@ -216,7 +350,7 @@ function ensureKv(desiredId) {
     }
   }
 
-  const created = runWrangler(['kv', 'namespace', 'create', 'CV_KV']);
+  const created = await runWithTokenRetry(['kv', 'namespace', 'create', 'CV_KV']);
   const output = created.stdout + created.stderr;
   const match = /id\s*=\s*"([^"]+)"/.exec(output) || /"id"\s*:\s*"([^"]+)"/.exec(output);
   if (match) {
@@ -225,7 +359,7 @@ function ensureKv(desiredId) {
   }
 
   // A simultaneous create can race; try listing once more.
-  const retry = runWrangler(['kv', 'namespace', 'list']);
+  const retry = await runWithTokenRetry(['kv', 'namespace', 'list']);
   const namespaces = retry.status === 0 ? parseJson(retry.stdout) || [] : [];
   const existing = namespaces.find((n) => n && n.title === 'CV_KV');
   if (existing && existing.id) {
@@ -235,15 +369,19 @@ function ensureKv(desiredId) {
 
   fail('Could not create the KV namespace. Wrangler said:');
   say(output.trim() || '(no output)');
+  if (needsAccount(created) || needsAccount(retry)) accountHelp();
+  else tokenHelp();
   return '';
 }
 
-function deploy(configPath, label) {
-  const result = runWrangler(['deploy', '--config', configPath]);
+async function deploy(configPath, label) {
+  const result = await runWithTokenRetry(['deploy', '--config', configPath]);
   const output = `${result.stdout}\n${result.stderr}`.trim();
   if (result.status !== 0) {
     fail(`${label} deployment failed. Wrangler said:`);
     say(output || '(no output)');
+    if (needsAccount(result)) accountHelp();
+    else if (needsToken(result)) tokenHelp();
     return { ok: false, url: '' };
   }
   const url = extractWorkerUrl(output);
@@ -255,13 +393,22 @@ function deploy(configPath, label) {
   return { ok: true, url };
 }
 
-function setSecret(configPath, name, value) {
-  const result = spawnSync(WRANGLER.cmd, [...WRANGLER.prefix, 'secret', 'put', name, '--config', configPath], {
+async function setSecret(configPath, name, value) {
+  const attempt = () => spawnSync(WRANGLER.cmd, [...WRANGLER.prefix, 'secret', 'put', name, '--config', configPath], {
     input: `${value}\n`,
     stdio: ['pipe', 'inherit', 'inherit'],
     cwd: ROOT
   });
-  return typeof result.status === 'number' ? result.status : 1;
+  let result = attempt();
+  let status = typeof result.status === 'number' ? result.status : 1;
+  if (status !== 0) {
+    const ready = await requestToken();
+    if (ready) {
+      result = attempt();
+      status = typeof result.status === 'number' ? result.status : 1;
+    }
+  }
+  return status;
 }
 
 function loadInstall() {
@@ -269,7 +416,7 @@ function loadInstall() {
   try { return JSON.parse(readFileSync(INSTALL_FILE, 'utf8')); } catch { return {}; }
 }
 
-function main() {
+async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.flags.has('help')) return help();
 
@@ -326,11 +473,11 @@ function main() {
     process.exit(1);
   }
   ok(version.stdout.trim().split('\n')[0] || 'wrangler available');
-  if (!ensureLogin()) process.exit(1);
+  if (!(await ensureLogin())) process.exit(1);
   ok('Cloudflare authentication is ready');
 
   step(3, 7, 'Preparing the KV namespace…');
-  const kvId = ensureKv(args.values.kvId || previous.kvId);
+  const kvId = await ensureKv(args.values.kvId || previous.kvId);
   if (!kvId) process.exit(1);
 
   step(4, 7, 'Deploying the edge Worker…');
@@ -339,7 +486,7 @@ function main() {
     __KV_ID__: kvId
   });
   writeFileSync(EDGE_CONFIG, edgeToml);
-  const edge = deploy(EDGE_CONFIG, 'Edge Worker');
+  const edge = await deploy(EDGE_CONFIG, 'Edge Worker');
   if (!edge.ok) process.exit(1);
   const edgeHost = edge.url ? new URL(edge.url).hostname : '';
   if (!edgeHost) {
@@ -354,16 +501,16 @@ function main() {
     __EDGE_HOST__: edgeHost
   });
   writeFileSync(PANEL_CONFIG, panelToml);
-  const panel = deploy(PANEL_CONFIG, 'Panel Worker');
+  const panel = await deploy(PANEL_CONFIG, 'Panel Worker');
   if (!panel.ok) process.exit(1);
 
   step(6, 7, 'Setting the panel password and session secret…');
-  if (setSecret(PANEL_CONFIG, 'PANEL_PASSWORD', password) !== 0) {
+  if ((await setSecret(PANEL_CONFIG, 'PANEL_PASSWORD', password)) !== 0) {
     fail('Could not set PANEL_PASSWORD.');
     process.exit(1);
   }
   const sessionSecret = randHex(32);
-  if (setSecret(PANEL_CONFIG, 'SESSION_SECRET', sessionSecret) !== 0) {
+  if ((await setSecret(PANEL_CONFIG, 'SESSION_SECRET', sessionSecret)) !== 0) {
     fail('Could not set SESSION_SECRET.');
     process.exit(1);
   }
@@ -418,4 +565,7 @@ function main() {
   say('');
 }
 
-main();
+main().catch((error) => {
+  fail(error?.message || String(error));
+  process.exit(1);
+});

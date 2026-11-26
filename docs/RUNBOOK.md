@@ -60,6 +60,8 @@ Secrets (`PANEL_PASSWORD`, `SESSION_SECRET`) are not in the backup; re-set them 
 | Subscription 404 | Wrong token, user disabled/expired, or not published. |
 | Panel 404 | Wrong secret path. Read `PANEL_PATH` from `wrangler.generated.toml` or `.cv-install.json`. |
 | Panel login 500 | Secrets missing. Re-run the installer or `wrangler secret put`. |
+| `non-interactive environment` | Wrangler cannot prompt for OAuth. Create a token at <https://dash.cloudflare.com/profile/api-tokens> with Workers Scripts:Edit, Workers KV Storage:Edit, and Account Settings:Read, then `export CLOUDFLARE_API_TOKEN=...` and rerun. v1.0.2 also accepts a hidden token prompt. |
+| `More than one account available` | Set `CLOUDFLARE_ACCOUNT_ID` and rerun. |
 | Edge serves old config | KV cache is 30 s; publish again and wait. |
 | ECH not working | No custom domain, client lacks ECH, no DoH, or the network blocks ECH. Keep a fallback. |
 | `Network connection lost` in local dev | Known Miniflare/wrangler dev socket-close issue. Not present in production. |

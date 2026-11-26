@@ -97,6 +97,30 @@ No `npm install` is required. Wrangler is fetched with `npx`.
 
 ---
 
+## Cloudflare authorization
+
+The installer uses an existing `wrangler login` when it can. If Wrangler reports a non-interactive environment, or you prefer a token, create one:
+
+1. Open **[dash.cloudflare.com/profile/api-tokens](https://dash.cloudflare.com/profile/api-tokens)**.
+2. Create a token with the **Edit Cloudflare Workers** template, or a Custom Token with:
+   - Account → **Workers Scripts** → Edit
+   - Account → **Workers KV Storage** → Edit
+   - Account → **Account Settings** → Read
+   - Optional for custom domains: Zone → **Workers Routes** → Edit, Zone → **DNS** → Edit, Zone → **Zone** → Read
+3. Include your account under Account resources. Use all zones (or the specific zone).
+4. Export it and rerun:
+
+```bash
+export CLOUDFLARE_API_TOKEN="your-token"
+# Only if you have multiple accounts:
+export CLOUDFLARE_ACCOUNT_ID="your-account-id"
+bash install.sh
+```
+
+The installer can also prompt for the token with hidden input. It is kept in memory only and is never written to disk.
+
+---
+
 ## Installer options
 
 Already cloned? The installer is idempotent. On Windows use `install.cmd` or `install.ps1`, or run the Node script directly:
@@ -334,6 +358,8 @@ The panel and edge can share local KV state with `--persist-to /tmp/cv-state`.
 | Subscription empty | No enabled nodes, user disabled/expired, or not published. |
 | Panel 404 | Wrong secret path. The path is printed by the installer and stored in `wrangler.generated.toml`. |
 | Panel login 500 | `PANEL_PASSWORD` or `SESSION_SECRET` not set. Re-run the installer or use `wrangler secret put`. |
+| `non-interactive environment` / `CLOUDFLARE_API_TOKEN` | Create a token at <https://dash.cloudflare.com/profile/api-tokens>, `export CLOUDFLARE_API_TOKEN=...`, then rerun. The installer also prompts for it with hidden input. |
+| `More than one account available` | `export CLOUDFLARE_ACCOUNT_ID=...` and rerun. |
 | `Network connection lost` in local dev | Known Miniflare/`wrangler dev` socket-close issue; the relay itself works. It does not appear in production. |
 | ECH not negotiated | Custom domain required; client must support ECH; use DoH; some networks block ECH. Keep a fallback node. |
 
