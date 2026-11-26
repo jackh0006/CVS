@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.0 — 2026-11-26
+
+- **Private DNS (DoH):** a configurable DoH endpoint on the edge (`/api/resolve` by default), relayed over the same normal-looking host. Works with V2rayNG and Chrome; Android system Private DNS still needs DoT, which Workers cannot serve.
+- **Panel self-service:** change the panel password and workspace path from Setup, with current-password confirmation and session invalidation.
+- **Edge host changes propagate:** saving a new edge host updates node SNI/Host values that used the old host and republishes.
+- Panel passwords are stored as a PBKDF2 hash in KV after the first change; the Worker secret remains the fallback.
+- Added DoH path validation and unit coverage.
+
 ## 1.3.1 — 2026-11-26
 
 - **Neutralized default panel branding:** the default workspace title, monogram, login copy, cookie name, request header, backup filename and favicon no longer expose the project name.

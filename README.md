@@ -310,6 +310,31 @@ Verified through the clean IP `104.24.1.229`:
 
 SOCKS5 and HTTP CONNECT upstreams are also supported. Set them under **IPs & proxies**, then select one in the server. These are optional; normal sites still go direct.
 
+## Private DNS (DoH) and self-service settings
+
+The edge serves its own **DNS-over-HTTPS** endpoint, normally at:
+
+```text
+https://<edge-host>/api/resolve
+```
+
+It relays to Cloudflare DoH over the same normal-looking host as the connection, so the local network sees only one HTTPS site. Use it as:
+
+- **V2rayNG:** Settings → DNS settings → Remote DNS
+- **Chrome:** Privacy and security → Use secure DNS → Custom
+
+Android’s system **Private DNS** uses DoT on port 853, which a Cloudflare Worker cannot serve. Use the DoH URL inside V2rayNG/Chrome; for system-wide DNS use a public DoT hostname or a VPS.
+
+The panel’s **Setup** page can change:
+
+- workspace title and **private DNS path**
+- **edge host** (updates nodes that used the old host for SNI/Host, then republishes)
+- **workspace path** (`/work/...`) — the old URL stops working and you sign in again
+- **panel password** — signs out every device, including the current one
+- cover/404 HTML, client defaults, policy, domains and ECH
+
+If the panel password is lost, delete the `panel:auth` key from the KV namespace to fall back to the Worker `PANEL_PASSWORD` secret, or set a new secret and delete `panel:auth`.
+
 ## Custom domain + ECH (recommended for stealth)
 
 1. Add your domain as a **zone** in Cloudflare (Free plan is fine).

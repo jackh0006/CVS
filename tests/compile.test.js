@@ -123,6 +123,23 @@ test('builds a published edge config and subscriptions', () => {
   assert.match(decoded, /^vless:\/\//);
 });
 
+test('compiles the private DNS path and rejects conflicts', () => {
+  const state = normalizeState(defaultState(ENV), ENV);
+  assert.equal(state.settings.dnsPath, '/api/resolve');
+  const config = buildEdgeConfig(state);
+  assert.equal(config.settings.dnsPath, '/api/resolve');
+
+  const badPath = normalizeState({ ...state, settings: { ...state.settings, dnsPath: '/bad path' } }, ENV);
+  let result = validateState(badPath, ENV);
+  assert.equal(result.ok, false);
+  assert.ok(result.errors.some((e) => /Private DNS path/.test(e.message)));
+
+  const node = defaultNode(state.settings, { transport: { type: 'ws', path: '/api/resolve', earlyData: 0 } });
+  result = validateState({ ...state, nodes: [node] }, ENV);
+  assert.equal(result.ok, false);
+  assert.ok(result.errors.some((e) => /private DNS endpoint/.test(e.message)));
+});
+
 test('normalizes and compiles a NAT64 prefix', () => {
   const state = normalizeState(defaultState(ENV), ENV);
   const node = defaultNode(state.settings, { nat64: '[2a02:898:146:64::]/96' });

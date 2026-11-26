@@ -9,6 +9,69 @@ const HTML_HEADERS = {
 };
 
 const NOT_FOUND_FALLBACK = '<!doctype html><meta charset="utf-8"><title>404</title><h1>404</h1>';
+const DOH_UPSTREAM = 'https://cloudflare-dns.com/dns-query';
+const DOH_CORS = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-methods': 'GET, POST, OPTIONS',
+  'access-control-allow-headers': 'content-type, accept',
+  'cache-control': 'no-store',
+  'x-content-type-options': 'nosniff'
+};
+
+async function handleDoh(request, url) {
+  if (request.method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: DOH_CORS });
+  }
+  try {
+    if (request.method === 'GET') {
+      const dns = url.searchParams.get('dns');
+      if (dns) {
+        const target = new URL(DOH_UPSTREAM);
+        target.searchParams.set('dns', dns);
+        const upstream = await fetch(target.toString(), {
+          headers: { accept: request.headers.get('accept') || 'application/dns-message' }
+        });
+        return new Response(upstream.body, {
+          status: upstream.status,
+          headers: { ...DOH_CORS, 'content-type': upstream.headers.get('content-type') || 'application/dns-message' }
+        });
+      }
+      const name = url.searchParams.get('name');
+      if (name) {
+        const target = new URL(DOH_UPSTREAM);
+        target.searchParams.set('name', name);
+        target.searchParams.set('type', url.searchParams.get('type') || 'A');
+        const upstream = await fetch(target.toString(), { headers: { accept: 'application/dns-json' } });
+        return new Response(upstream.body, {
+          status: upstream.status,
+          headers: { ...DOH_CORS, 'content-type': upstream.headers.get('content-type') || 'application/dns-json' }
+        });
+      }
+      return new Response('Bad request', { status: 400, headers: DOH_CORS });
+    }
+
+    if (request.method === 'POST') {
+      const body = await request.arrayBuffer();
+      if (!body.byteLength) return new Response('Bad request', { status: 400, headers: DOH_CORS });
+      const upstream = await fetch(DOH_UPSTREAM, {
+        method: 'POST',
+        headers: {
+          'content-type': request.headers.get('content-type') || 'application/dns-message',
+          accept: request.headers.get('accept') || 'application/dns-message'
+        },
+        body
+      });
+      return new Response(upstream.body, {
+        status: upstream.status,
+        headers: { ...DOH_CORS, 'content-type': upstream.headers.get('content-type') || 'application/dns-message' }
+      });
+    }
+
+    return new Response('Method not allowed', { status: 405, headers: DOH_CORS });
+  } catch {
+    return new Response('DNS upstream unavailable', { status: 502, headers: DOH_CORS });
+  }
+}
 
 function decodeEarlyData(value) {
   if (typeof value !== 'string' || !value.trim()) return null;
@@ -49,6 +112,8 @@ export default {
     }
 
     const url = new URL(request.url);
+    const dnsPath = config.settings?.dnsPath;
+    if (dnsPath && url.pathname === dnsPath) return handleDoh(request, url);
     const upgrade = (request.headers.get('upgrade') || '').toLowerCase();
 
     if (upgrade === 'websocket') {

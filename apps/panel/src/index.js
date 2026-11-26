@@ -12,10 +12,12 @@ import { isIpLiteral, isPrivateIp, isValidHostname } from '../../../packages/sha
 import { isValidUuid } from '../../../packages/shared/src/vless.js';
 import {
   clearCookie,
+  fromBase64Url,
   issueSession,
   parseCookies,
   safeEqual,
   sessionCookie,
+  toBase64Url,
   verifySession
 } from './auth.js';
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
@@ -29,12 +31,72 @@ const BASE_HEADERS = {
   'cache-control': 'no-store'
 };
 
-function panelPath(env) {
-  let path = typeof env.PANEL_PATH === 'string' && env.PANEL_PATH ? env.PANEL_PATH : '/console';
+function normalizePanelPath(value) {
+  if (typeof value !== 'string') return '';
+  let path = value.trim();
   if (!path.startsWith('/')) path = `/${path}`;
   path = path.replace(/\/+$/, '');
-  if (!path || path === '/') path = '/console';
+  if (!path || path === '/' || path.length > 96 || /\s/.test(path) || path.includes('//')) return '';
+  if (!/^\/[A-Za-z0-9._~/-]+$/.test(path)) return '';
+  if (path === '/sub' || path.startsWith('/sub/') || path.startsWith('/_cv')) return '';
   return path;
+}
+
+async function panelPath(env) {
+  let stored = '';
+  try { stored = await env.CV_KV.get('panel:path'); } catch {}
+  return normalizePanelPath(stored) || normalizePanelPath(env.PANEL_PATH) || '/console';
+}
+
+const PBKDF2_ITERATIONS = 100000;
+
+async function derivePassword(password, salt, iterations) {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(String(password)),
+    'PBKDF2',
+    false,
+    ['deriveBits']
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt: fromBase64Url(salt), iterations, hash: 'SHA-256' },
+    key,
+    256
+  );
+  return new Uint8Array(bits);
+}
+
+async function loadAuth(env) {
+  try { return await env.CV_KV.get('panel:auth', 'json'); } catch { return null; }
+}
+
+async function verifyPassword(env, password) {
+  const auth = await loadAuth(env);
+  if (auth && auth.salt && auth.hash) {
+    const actual = await derivePassword(password, auth.salt, Number(auth.iterations) || PBKDF2_ITERATIONS);
+    let expected;
+    try { expected = fromBase64Url(auth.hash); } catch { return false; }
+    if (expected.length !== actual.length) return false;
+    let diff = 0;
+    for (let i = 0; i < actual.length; i++) diff |= actual[i] ^ expected[i];
+    return diff === 0;
+  }
+  return Boolean(env.PANEL_PASSWORD) && safeEqual(password, env.PANEL_PASSWORD);
+}
+
+async function storePassword(env, password) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iterations = PBKDF2_ITERATIONS;
+  const hash = await derivePassword(password, toBase64Url(salt), iterations);
+  const auth = {
+    salt: toBase64Url(salt),
+    hash: toBase64Url(hash),
+    iterations,
+    version: toBase64Url(crypto.getRandomValues(new Uint8Array(9))),
+    updatedAt: nowIso()
+  };
+  await env.CV_KV.put('panel:auth', JSON.stringify(auth));
+  return auth;
 }
 
 function json(data, status = 200, headers = {}) {
@@ -97,7 +159,8 @@ async function rateLimited(env, request) {
 async function authenticated(request, env) {
   if (!env.SESSION_SECRET) return false;
   const token = parseCookies(request.headers.get('cookie'))[COOKIE];
-  return verifySession(env.SESSION_SECRET, token);
+  const auth = await loadAuth(env);
+  return verifySession(env.SESSION_SECRET, token, auth?.version || '0');
 }
 
 async function requireAuth(request, env) {
@@ -134,7 +197,7 @@ async function meta(env, state) {
   const edge = await env.CV_KV.get('edge:config', 'json');
   return {
     edgeHost: state.settings.edgeHost || '',
-    panelPath: panelPath(env),
+    panelPath: await panelPath(env),
     publishedAt: edge?.publishedAt || '',
     publishedRev: edge?.rev || 0,
     routeCount: edge?.routes ? Object.keys(edge.routes).length : 0,
@@ -191,32 +254,64 @@ async function handleApi(request, env, sub, url) {
   }
 
   if (sub === 'session') {
-    return json({ authenticated: await authenticated(request, env), base: panelPath(env) });
+    return json({ authenticated: await authenticated(request, env), base: await panelPath(env) });
   }
 
   if (sub === 'login' && method === 'POST') {
-    if (!env.PANEL_PASSWORD) return json({ error: 'PANEL_PASSWORD is not configured.' }, 500);
+    const auth = await loadAuth(env);
+    if (!env.PANEL_PASSWORD && !auth) return json({ error: 'Password is not configured.' }, 500);
     if (await rateLimited(env, request)) return json({ error: 'Too many attempts. Try again in a few minutes.' }, 429);
     const body = await readJson(request);
-    if (!(await safeEqual(body.password || '', env.PANEL_PASSWORD))) {
+    if (!(await verifyPassword(env, body.password || ''))) {
       return json({ error: 'Incorrect password.' }, 401);
     }
     await env.CV_KV.delete(`panel:rl:${clientIp(request)}`).catch(() => {});
     if (!env.SESSION_SECRET) return json({ error: 'SESSION_SECRET is not configured.' }, 500);
-    const token = await issueSession(env.SESSION_SECRET);
+    const token = await issueSession(env.SESSION_SECRET, 12, auth?.version || '0');
     return json({ ok: true }, 200, {
-      'set-cookie': sessionCookie(COOKIE, token, panelPath(env), 43200, url.protocol === 'https:')
+      'set-cookie': sessionCookie(COOKIE, token, await panelPath(env), 43200, url.protocol === 'https:')
     });
   }
 
   if (sub === 'logout' && method === 'POST') {
     return json({ ok: true }, 200, {
-      'set-cookie': clearCookie(COOKIE, panelPath(env), url.protocol === 'https:')
+      'set-cookie': clearCookie(COOKIE, await panelPath(env), url.protocol === 'https:')
     });
   }
 
   const authError = await requireAuth(request, env);
   if (authError) return authError;
+
+  if (sub === 'password' && method === 'POST') {
+    const body = await readJson(request);
+    if (!(await verifyPassword(env, String(body.current || '')))) {
+      return json({ error: 'Current password is incorrect.' }, 403);
+    }
+    const next = String(body.next || '');
+    if (next.length < 12 || next.length > 200 || /[\r\n]/.test(next)) {
+      return json({ error: 'New password must be 12–200 characters and contain no newlines.' }, 400);
+    }
+    await storePassword(env, next);
+    return json({ ok: true, relogin: true }, 200, {
+      'set-cookie': clearCookie(COOKIE, await panelPath(env), url.protocol === 'https:')
+    });
+  }
+
+  if (sub === 'path' && method === 'POST') {
+    const body = await readJson(request);
+    if (!(await verifyPassword(env, String(body.current || '')))) {
+      return json({ error: 'Current password is incorrect.' }, 403);
+    }
+    const next = normalizePanelPath(String(body.path || ''));
+    if (!next) {
+      return json({ error: 'Path must start with /, contain no spaces, and must not be reserved.' }, 400);
+    }
+    const oldBase = await panelPath(env);
+    await env.CV_KV.put('panel:path', next);
+    return json({ ok: true, path: next, relogin: true }, 200, {
+      'set-cookie': clearCookie(COOKIE, oldBase, url.protocol === 'https:')
+    });
+  }
 
   if (method !== 'GET' && method !== 'HEAD') {
     const origin = request.headers.get('origin');
@@ -334,7 +429,7 @@ async function handleApi(request, env, sub, url) {
 
 export default {
   async fetch(request, env) {
-    const base = panelPath(env);
+    const base = await panelPath(env);
     const url = new URL(request.url);
 
     if (request.method === 'GET' && url.pathname === base) {

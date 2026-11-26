@@ -100,6 +100,7 @@ export function defaultSettings(env = {}) {
     notFoundHtml: DEFAULT_404_HTML,
     echAuto: true,
     dohUrl: 'https://cloudflare-dns.com/dns-query',
+    dnsPath: '/api/resolve',
     blockPorts: [25],
     allowCfDest: false,
     maxHeaderBytes: 4096,
@@ -220,6 +221,9 @@ export function normalizeState(input, env = {}) {
   settings.subscriptionUpdateHours = Number.isInteger(settings.subscriptionUpdateHours)
     ? settings.subscriptionUpdateHours
     : 12;
+  settings.dnsPath = typeof settings.dnsPath === 'string' && settings.dnsPath.trim() ? settings.dnsPath.trim() : '/api/resolve';
+  if (!settings.dnsPath.startsWith('/')) settings.dnsPath = `/${settings.dnsPath}`;
+  settings.dnsPath = settings.dnsPath.replace(/\/+$/, '') || '/api/resolve';
   settings.coverHtml = typeof settings.coverHtml === 'string' ? settings.coverHtml : DEFAULT_COVER_HTML;
   settings.notFoundHtml = typeof settings.notFoundHtml === 'string' ? settings.notFoundHtml : DEFAULT_404_HTML;
 
@@ -302,6 +306,12 @@ export function validateState(input, env = {}) {
   if (!Number.isInteger(state.settings.maxHeaderBytes) || state.settings.maxHeaderBytes < 1024 || state.settings.maxHeaderBytes > 16384) {
     err(errors, 'settings.maxHeaderBytes', 'Max header bytes must be between 1024 and 16384.');
   }
+  const dnsPath = state.settings.dnsPath;
+  if (!dnsPath || !dnsPath.startsWith('/') || dnsPath === '/' || dnsPath.length > 96 || /\s/.test(dnsPath) || !/^\/[A-Za-z0-9._~/-]+$/.test(dnsPath)) {
+    err(errors, 'settings.dnsPath', 'Private DNS path must start with /, contain no spaces, and be at most 96 characters.');
+  } else if (dnsPath === '/sub' || dnsPath.startsWith('/sub/') || dnsPath.startsWith('/_cv')) {
+    err(errors, 'settings.dnsPath', 'Private DNS path uses a reserved prefix.');
+  }
 
   for (const node of state.nodes) {
     const where = `nodes.${node.id || '(missing id)'}`;
@@ -316,6 +326,9 @@ export function validateState(input, env = {}) {
     }
     if (path === '/' || path.startsWith('/sub/') || path.startsWith('/_cv')) {
       err(errors, where, 'Path is reserved. Use a private application path.');
+    }
+    if (path === state.settings.dnsPath) {
+      err(errors, where, 'Path is already used by the private DNS endpoint.');
     }
     if (paths.has(path)) {
       err(errors, where, `Path ${path} is already used by node "${paths.get(path)}".`);

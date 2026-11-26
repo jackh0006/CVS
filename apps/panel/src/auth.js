@@ -43,21 +43,22 @@ async function hmac(secret, message) {
   return toBase64Url(new Uint8Array(sig));
 }
 
-export async function issueSession(secret, hours = 12) {
+export async function issueSession(secret, hours = 12, version = '0') {
   const expires = Date.now() + hours * 3600 * 1000;
-  const payload = `${expires}.${randomToken(12)}`;
+  const payload = `${expires}.${randomToken(12)}.${version}`;
   const signature = await hmac(secret, payload);
   return `${payload}.${signature}`;
 }
 
-export async function verifySession(secret, token) {
+export async function verifySession(secret, token, version = '0') {
   if (typeof token !== 'string') return false;
   const parts = token.split('.');
-  if (parts.length !== 3) return false;
-  const [expiresRaw, nonce, signature] = parts;
+  if (parts.length !== 4) return false;
+  const [expiresRaw, nonce, tokenVersion, signature] = parts;
+  if (tokenVersion !== version) return false;
   const expires = Number(expiresRaw);
   if (!Number.isFinite(expires) || expires < Date.now()) return false;
-  const expected = await hmac(secret, `${expiresRaw}.${nonce}`);
+  const expected = await hmac(secret, `${expiresRaw}.${nonce}.${tokenVersion}`);
   if (expected.length !== signature.length) return false;
   let diff = 0;
   for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ signature.charCodeAt(i);

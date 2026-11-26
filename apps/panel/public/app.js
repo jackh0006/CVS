@@ -145,6 +145,12 @@ function subUrl(userToken, format) {
   return `https://${host}/sub/${userToken}${query}`;
 }
 
+function dnsUrl() {
+  const host = (app.META && app.META.edgeHost) || (app.S && app.S.settings.edgeHost) || '';
+  const path = (app.S && app.S.settings.dnsPath) || '/api/resolve';
+  return host ? `https://${host}${path}` : '';
+}
+
 function nodeAddress(node) {
   if (node.address.mode === 'workersdev') return (app.META && app.META.edgeHost) || '(set edge host)';
   return node.address.value || '—';
@@ -516,14 +522,23 @@ function renderLink() {
       </div>
     </div>
 
+    <div class="panel">
+      <div class="panel-head"><h2>Private DNS (DoH)</h2><span class="spacer"></span>${badge(dnsUrl() ? 'Ready' : 'Set edge host', dnsUrl() ? 'ok' : 'warn')}</div>
+      <p style="margin:0 0 10px">Use this DNS URL in V2rayNG or Chrome. It travels over the same normal-looking host as the connection, so your network sees one HTTPS site.</p>
+      ${dnsUrl() ? codeBlock('dns-url', dnsUrl()) : '<div class="notice warn">Set the edge host first.</div>'}
+      <div class="kv"><span class="k">V2rayNG</span><span class="v">Settings → DNS settings → Remote DNS</span></div>
+      <div class="kv"><span class="k">Chrome</span><span class="v">Privacy and security → Use secure DNS → Custom</span></div>
+      <div class="notice" style="margin-top:12px">Android’s system Private DNS needs DoT on port 853, which a Worker cannot serve. Use this DoH URL inside V2rayNG/Chrome; for system-wide DNS, use a public DoT hostname or your own VPS.</div>
+    </div>
+
     <div class="panel warn">
       <div class="panel-head"><h2>Chrome / Android apps fail, but Telegram works?</h2></div>
       <p style="margin:0 0 10px"><b>This edge is TCP-only.</b> Telegram works because it uses TCP. Chrome and many apps try <b>QUIC (UDP 443)</b> and <b>UDP DNS</b>, which a Cloudflare Worker cannot carry. Fix it on the phone:</p>
       <ol class="checklist">
-        <li><b>V2rayNG → Settings → DNS settings:</b> turn on <b>Enable local DNS</b>; set <b>Remote DNS</b> to <span class="mono">https://1.1.1.1/dns-query</span>; set <b>Domain strategy</b> to <span class="mono">IPIfNonMatch</span>.</li>
+        <li><b>V2rayNG → Settings → DNS settings:</b> turn on <b>Enable local DNS</b>; set <b>Remote DNS</b> to the Private DNS URL above; set <b>Domain strategy</b> to <span class="mono">IPIfNonMatch</span>.</li>
         <li><b>V2rayNG → Routing settings:</b> enable <b>Block UDP 443</b> (QUIC). Keep <b>Bypass LAN</b> on.</li>
         <li><b>Android → Network → Private DNS:</b> set <b>Off</b> (or Automatic).</li>
-        <li><b>Chrome → Privacy → Use secure DNS:</b> set <b>Off</b> (or Automatic).</li>
+        <li><b>Chrome → Privacy → Use secure DNS:</b> choose <b>Custom</b> and paste the Private DNS URL above, or set it to <b>Off</b>.</li>
         <li>Stop/start V2rayNG, then test <b>google.com</b> or <b>github.com</b> in an incognito tab.</li>
       </ol>
       <p style="margin:10px 0 0"><b>Do not test example.com:</b> example.com is itself hosted on Cloudflare, so a direct Worker cannot reach it. That is expected, not a client problem.</p>
@@ -703,6 +718,7 @@ function renderSettings() {
           <label class="field full"><span>Edge host</span><input type="text" name="edgeHost" value="${esc(s.edgeHost)}" class="mono" placeholder="cv-edge-xxxx.username.workers.dev"><span class="help">The hostname of the deployed edge Worker (no https://). Nodes in workers.dev mode use this automatically. The edge must be deployed before this hostname resolves.</span></label>
           <label class="field"><span>Workspace title</span><input type="text" name="panelTitle" value="${esc(s.panelTitle)}" maxlength="40"></label>
           <label class="field"><span>Subscription update interval (hours)</span><input type="number" name="subscriptionUpdateHours" value="${s.subscriptionUpdateHours}" min="1" max="168"></label>
+          <label class="field full"><span>Private DNS path</span><input type="text" name="dnsPath" value="${esc(s.dnsPath || '/api/resolve')}" class="mono"><span class="help">The DoH endpoint on the edge, e.g. <span class="mono">/api/resolve</span>. Use a normal-looking API path. Publishing applies it.</span></label>
         </div>
       </div>
 
@@ -743,9 +759,35 @@ function renderSettings() {
     </form>
 
     <div class="panel">
-      <div class="panel-head"><h2>Security</h2></div>
-      <div class="kv"><span class="k">Panel path</span><span class="v mono">${esc(app.META.panelPath)}</span></div>
-      <div class="kv"><span class="k">Password</span><span class="v">Stored as a Worker secret (<span class="mono">PANEL_PASSWORD</span>). Change it with <span class="mono">wrangler secret put</span>.</span></div>
+      <div class="panel-head"><h2>Workspace address</h2></div>
+      <form data-form="workspace">
+        <div class="form-grid">
+          <label class="field full"><span>Current path</span><input type="text" value="${esc(app.META.panelPath)}" class="mono" readonly></label>
+          <label class="field"><span>New path</span><input type="text" name="path" class="mono" placeholder="/work/xxxx" required></label>
+          <label class="field"><span>Current password</span><input type="password" name="current" autocomplete="current-password" required></label>
+        </div>
+        <div class="notice">Changing the path moves the workspace immediately. The old URL stops working and you will sign in again.</div>
+        <div class="form-actions"><button type="submit" class="btn primary">Change path</button></div>
+        <div class="form-error"></div>
+      </form>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head"><h2>Password</h2></div>
+      <form data-form="password">
+        <div class="form-grid three">
+          <label class="field"><span>Current password</span><input type="password" name="current" autocomplete="current-password" required></label>
+          <label class="field"><span>New password</span><input type="password" name="next" autocomplete="new-password" minlength="12" required></label>
+          <label class="field"><span>Confirm new password</span><input type="password" name="confirm" autocomplete="new-password" minlength="12" required></label>
+        </div>
+        <div class="notice">Changing the password signs out every device, including this one.</div>
+        <div class="form-actions"><button type="submit" class="btn primary">Change password</button></div>
+        <div class="form-error"></div>
+      </form>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head"><h2>Session</h2></div>
       <div class="kv"><span class="k">Session</span><span class="v">HMAC-signed, HttpOnly, Secure, SameSite=Strict, 12 hours.</span></div>
       <div class="kv"><span class="k">Logging</span><span class="v">The edge does not log destinations, UUIDs, or paths. The panel stores an audit log of configuration changes only.</span></div>
       <div class="notice" style="margin-top:12px">Keep this workspace private. It is optional; the network keeps working if you close it.</div>
@@ -995,16 +1037,43 @@ async function handleForm(form) {
     return;
   }
 
+  if (name === 'workspace') {
+    const fd = new FormData(form);
+    const result = await api('/path', { method: 'POST', body: { path: fd.get('path'), current: fd.get('current') } });
+    toast('Workspace path changed. Sign in again.', 'ok');
+    location.href = `${result.path}/`;
+    return;
+  }
+
+  if (name === 'password') {
+    const fd = new FormData(form);
+    if (fd.get('next') !== fd.get('confirm')) throw new Error('New passwords do not match.');
+    await api('/password', { method: 'POST', body: { current: fd.get('current'), next: fd.get('next') } });
+    toast('Password changed. Sign in again.', 'ok');
+    location.href = `${BASE}/`;
+    return;
+  }
+
   if (name === 'settings') {
     const fd = new FormData(form);
+    const oldHost = app.S.settings.edgeHost || '';
+    const newHost = String(fd.get('edgeHost') || '').trim();
+    if (newHost && newHost !== oldHost) {
+      for (const node of app.S.nodes) {
+        if (!node.security.sni || node.security.sni === oldHost) node.security.sni = newHost;
+        if (!node.security.host || node.security.host === oldHost) node.security.host = newHost;
+        if (node.address.mode === 'workersdev' && (!node.address.value || node.address.value === oldHost)) node.address.value = '';
+      }
+    }
     app.S.settings = {
       ...app.S.settings,
-      edgeHost: String(fd.get('edgeHost') || '').trim(),
+      edgeHost: newHost,
       panelTitle: String(fd.get('panelTitle') || '').trim() || 'Northline Studio',
       defaultFingerprint: String(fd.get('defaultFingerprint') || 'chrome'),
       defaultAlpn: parseList(fd.get('defaultAlpn')),
       defaultEarlyData: Number(fd.get('defaultEarlyData')) || 0,
       subscriptionUpdateHours: Number(fd.get('subscriptionUpdateHours')) || 12,
+      dnsPath: String(fd.get('dnsPath') || '').trim() || '/api/resolve',
       blockPorts: parseList(fd.get('blockPorts')).map(Number).filter((p) => Number.isInteger(p)),
       allowCfDest: fd.get('allowCfDest') === 'on',
       maxHeaderBytes: Number(fd.get('maxHeaderBytes')) || 4096,
@@ -1372,7 +1441,7 @@ root.addEventListener('submit', async (event) => {
     await handleForm(form);
   } catch (error) {
     toast(error.message, 'err');
-    const box = document.getElementById('form-error');
+    const box = form.querySelector('.form-error') || document.getElementById('form-error');
     if (box) box.textContent = error.message;
   }
 });

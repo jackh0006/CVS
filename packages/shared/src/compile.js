@@ -350,6 +350,7 @@ export function buildEdgeConfig(state, at = Date.now()) {
     publishedAt: new Date(at).toISOString(),
     settings: {
       edgeHost: state.settings.edgeHost || '',
+      dnsPath: state.settings.dnsPath || '/api/resolve',
       coverEnabled: state.settings.coverEnabled !== false,
       coverHtml: state.settings.coverHtml || '',
       notFoundHtml: state.settings.notFoundHtml || ''
