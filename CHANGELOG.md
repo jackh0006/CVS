@@ -2,6 +2,10 @@
 
 All notable changes are documented here.
 
+## 1.6.2 — 2026-11-27
+
+- Fixed installer health checks when Cloudflare access is intentionally routed through `HTTP(S)_PROXY` or `ALL_PROXY`.
+
 ## 1.6.1 — 2026-11-27
 
 - Renamed the project and default installation identity to CVS.

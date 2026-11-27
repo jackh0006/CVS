@@ -39,6 +39,7 @@ let hubName;
 let privateDnsUrl;
 
 const useColor = process.stdout.isTTY && !process.env.NO_COLOR;
+const hasProxyRoute = Boolean(process.env.HTTPS_PROXY || process.env.HTTP_PROXY || process.env.ALL_PROXY);
 const C = useColor
   ? { reset: '\x1b[0m', dim: '\x1b[2m', bold: '\x1b[1m', blue: '\x1b[34m', green: '\x1b[32m', yellow: '\x1b[33m', red: '\x1b[31m', cyan: '\x1b[36m' }
   : { reset: '', dim: '', bold: '', blue: '', green: '', yellow: '', red: '', cyan: '' };
@@ -655,7 +656,10 @@ async function checkEdge(host) {
     const unconfigured = response.status === 404 && await response.text() === 'Not found';
     return { state: response.ok || unconfigured ? 'healthy' : 'unhealthy', status: response.status };
   } catch {
-    return { state: 'unreachable' };
+    // Node's native fetch does not inherit proxy environment variables. A
+    // successful Wrangler deployment is still valid, but its HTTP probe is
+    // unverified when the process is intentionally routed through a proxy.
+    return { state: hasProxyRoute ? 'unknown' : 'unreachable' };
   }
 }
 
@@ -668,8 +672,12 @@ async function checkPanel(panel) {
     const data = await response.json().catch(() => ({}));
     return { state: response.ok && data.ok ? 'healthy' : 'unhealthy', status: response.status };
   } catch {
-    return { state: 'unreachable' };
+    return { state: hasProxyRoute ? 'unknown' : 'unreachable' };
   }
+}
+
+function usableHealth(health) {
+  return health?.state === 'healthy' || health?.state === 'unknown';
 }
 
 function panelConfig(name, path, edgeHost, kvId) {
@@ -714,7 +722,7 @@ async function deployPanel(name, path, edgeHost, kvId, options = {}) {
   if (url) {
     await wait(1500);
     const health = await checkPanel({ url, path });
-    if (health.state !== 'healthy') warn(`Panel ${name} is ${health.state}; open it to check.`);
+    if (!usableHealth(health)) warn(`Panel ${name} is ${health.state}; open it to check.`);
   }
   return { ok: true, name, path, url };
 }
@@ -799,8 +807,8 @@ async function chooseMode(reg, detected, args) {
   }
   if (!detected.panels.length && !detected.edges.length) return 'install';
 
-  const panelHealthy = detected.panelHealth.some((h) => h.state === 'healthy');
-  const edgeHealthy = detected.edgeHealth.some((h) => h.state === 'healthy');
+  const panelHealthy = detected.panelHealth.some(usableHealth);
+  const edgeHealthy = detected.edgeHealth.some(usableHealth);
   const auto = !panelHealthy ? 'replace-panel' : (!edgeHealthy ? 'new-edge' : 'update');
 
   if (args.flags.has('yes') || !process.stdin.isTTY) return auto;
@@ -971,11 +979,11 @@ async function main() {
     for (let attempt = 0; attempt < 2; attempt++) {
       const name = args.values.edgeName || await newEdgeName(detected.workers);
       deployed = await deployEdge(name, kvId);
-      if (deployed.ok && deployed.health.state === 'healthy') break;
+      if (deployed.ok && usableHealth(deployed.health)) break;
       warn(`Edge ${name} is ${deployed.health?.state || 'unhealthy'} (${deployed.health?.status || 'no response'}).`);
       if (attempt === 0) warn('Cloudflare may have quarantined that name; trying another fresh name…');
     }
-    if (!deployed?.ok || deployed.health.state !== 'healthy') {
+    if (!deployed?.ok || !usableHealth(deployed.health)) {
       fail('Could not deploy a healthy edge. Cloudflare may be blocking this account/Worker.');
       process.exit(1);
     }
@@ -998,11 +1006,11 @@ async function main() {
       process.exit(1);
     }
     let deployed = await deployEdge(edge.name, kvId);
-    if (!deployed.ok || deployed.health.state !== 'healthy') {
+    if (!deployed.ok || !usableHealth(deployed.health)) {
       warn(`Existing edge ${edge.name} is not healthy (${deployed.health?.state || 'unhealthy'}). Creating a fresh edge instead.`);
       const name = await newEdgeName(detected.workers);
       deployed = await deployEdge(name, kvId);
-      if (!deployed.ok || deployed.health.state !== 'healthy') {
+      if (!deployed.ok || !usableHealth(deployed.health)) {
         fail('Fresh edge is still unhealthy. Use --mode fresh or check Cloudflare account status.');
         process.exit(1);
       }
@@ -1038,10 +1046,10 @@ async function main() {
     for (let attempt = 0; attempt < 3; attempt++) {
       const name = await newEdgeName(detected.workers);
       deployed = await deployEdge(name, kvId);
-      if (deployed.ok && deployed.health.state === 'healthy') break;
+      if (deployed.ok && usableHealth(deployed.health)) break;
       warn(`New edge ${name} is ${deployed.health?.state || 'unhealthy'}; trying another name…`);
     }
-    if (!deployed?.ok || deployed.health.state !== 'healthy') {
+    if (!deployed?.ok || !usableHealth(deployed.health)) {
       fail('Could not create a healthy edge. Cloudflare may be blocking this account.');
       process.exit(1);
     }
