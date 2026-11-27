@@ -1,9 +1,24 @@
 const COVER = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CVS Studio</title><style>body{font:16px/1.6 system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh;background:#0e0f10;color:#e6edf7}main{text-align:center;padding:24px}h1{font-size:40px;margin:0 0 8px;letter-spacing:-.03em}p{color:#9aa3ad;margin:0}</style></head><body><main><h1>CVS Studio</h1><p>Design &amp; engineering.</p></main></body></html>`;
 
 const SESSION_TTL_MS = 5 * 60 * 1000;
+const MAX_TRAFFIC_DELTA = 2 * 1024 * 1024 * 1024;
 
 function now() {
   return new Date().toISOString();
+}
+
+function utcDay() {
+  return now().slice(0, 10);
+}
+
+function trafficValue(value) {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? Math.min(MAX_TRAFFIC_DELTA, Math.floor(number)) : 0;
+}
+
+function limitValue(value) {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? Math.min(Number.MAX_SAFE_INTEGER, Math.floor(number)) : 0;
 }
 
 function json(data, status = 200) {
@@ -40,6 +55,7 @@ export class SessionHub {
       ua: String(meta.ua || '').slice(0, 160),
       startedAt: meta.startedAt || now(),
       lastSeen: now(),
+      visible: meta.visible !== false,
       kill: false
     };
 
@@ -84,7 +100,7 @@ export class SessionHub {
         await this.state.storage.delete(key);
         continue;
       }
-      if (record.kill) continue;
+      if (record.kill || record.visible === false) continue;
       sessions.push(record);
     }
     sessions.sort((a, b) => String(b.lastSeen).localeCompare(String(a.lastSeen)));
@@ -105,6 +121,7 @@ export class SessionHub {
       ua: String(meta.ua || '').slice(0, 160),
       startedAt: meta.startedAt || now(),
       lastSeen: now(),
+      visible: meta.visible !== false,
       kill: false
     };
     await this.state.storage.put(`session:${id}`, record);
@@ -117,9 +134,32 @@ export class SessionHub {
     const id = String(body?.id || '');
     const record = await this.state.storage.get(`session:${id}`);
     if (!record) return json({ ok: false, missing: true }, 404);
+    const usage = await this.addTraffic(body?.up, body?.down);
     record.lastSeen = now();
+    record.bytesUp = (Number(record.bytesUp) || 0) + trafficValue(body?.up);
+    record.bytesDown = (Number(record.bytesDown) || 0) + trafficValue(body?.down);
     await this.state.storage.put(`session:${id}`, record);
-    return json({ ok: true, kill: Boolean(record.kill) });
+    const limitBytes = limitValue(body?.limitBytes);
+    return json({ ok: true, kill: Boolean(record.kill), limitReached: Boolean(limitBytes && usage.total >= limitBytes) });
+  }
+
+  async addTraffic(upValue, downValue) {
+    const up = trafficValue(upValue);
+    const down = trafficValue(downValue);
+    const date = utcDay();
+    const key = `usage:${date}`;
+    const current = (await this.state.storage.get(key)) || { date, up: 0, down: 0, updatedAt: '' };
+    current.up = (Number(current.up) || 0) + up;
+    current.down = (Number(current.down) || 0) + down;
+    current.updatedAt = now();
+    await this.state.storage.put(key, current);
+    return { ...current, total: current.up + current.down };
+  }
+
+  async usage() {
+    const date = utcDay();
+    const current = (await this.state.storage.get(`usage:${date}`)) || { date, up: 0, down: 0, updatedAt: '' };
+    return json({ date, up: Number(current.up) || 0, down: Number(current.down) || 0, total: (Number(current.up) || 0) + (Number(current.down) || 0), updatedAt: current.updatedAt || '' });
   }
 
   async closeSession(id) {
@@ -159,6 +199,8 @@ export class SessionHub {
 
     if (route === 'list') return this.list();
 
+    if (route === 'usage') return this.usage();
+
     if (route === 'status') {
       const id = url.searchParams.get('id') || '';
       const record = await this.state.storage.get(`session:${id}`);
@@ -172,6 +214,7 @@ export class SessionHub {
       try { body = await request.json(); } catch {}
       const id = String(body.id || '');
       if (!id) return json({ error: 'Missing session id.' }, 400);
+      await this.addTraffic(body.up, body.down);
       const found = await this.closeSession(id);
       if (route === 'remove') await this.state.storage.delete(`session:${id}`);
       if (!found) return json({ error: 'Session already closed.' }, 404);

@@ -100,3 +100,24 @@ test('edge session records can be added, touched, and removed without a WebSocke
   assert.equal(removed.status, 200);
   assert.equal(storage.map.has(`session:${id}`), false);
 });
+
+test('tracks today’s relay traffic and reports when a daily cap is reached', async () => {
+  const { hub } = makeHub();
+  const id = 'c4b94bc5-5d8e-4b2d-91b2-6496876e5c98';
+  await hub.fetch(new Request('https://hub/add', {
+    method: 'POST',
+    body: JSON.stringify({ id, node: 'Metered node' })
+  }));
+
+  const touched = await hub.fetch(new Request('https://hub/touch', {
+    method: 'POST',
+    body: JSON.stringify({ id, up: 1200, down: 3400, limitBytes: 4000 })
+  }));
+  const result = await touched.json();
+  assert.equal(result.limitReached, true);
+
+  const usage = await (await hub.fetch(new Request('https://hub/usage'))).json();
+  assert.equal(usage.up, 1200);
+  assert.equal(usage.down, 3400);
+  assert.equal(usage.total, 4600);
+});

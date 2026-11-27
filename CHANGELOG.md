@@ -2,6 +2,11 @@
 
 All notable changes are documented here.
 
+## 1.7.3 — 2026-11-27
+
+- Added a strongly consistent live daily relay-traffic meter with upload/download totals and remaining shared budget.
+- Added an optional globally enforced daily relay limit in Setup.
+
 ## 1.7.2 — 2026-11-27
 
 - Added a complete, copyable in-panel VPS Raw ProxyIP guide for BPB-style SNI relays.

@@ -176,12 +176,12 @@ class SocketReader {
     if (this.buffer.length) {
       const out = this.buffer;
       this.buffer = new Uint8Array(0);
-      onData(out);
+      await onData(out);
     }
     while (true) {
       const { done, value } = await this.reader.read();
       if (done) return;
-      onData(value);
+      await onData(value);
     }
   }
 
@@ -390,7 +390,7 @@ function blockedPort(port, route) {
   return false;
 }
 
-export async function handleVless(server, route, earlyData) {
+export async function handleVless(server, route, earlyData, onTraffic = null) {
   let buffer = new Uint8Array(0);
   let socket = null;
   let writer = null;
@@ -401,8 +401,9 @@ export async function handleVless(server, route, earlyData) {
   let queued = 0;
   let chain = Promise.resolve();
 
-  const send = (chunk) => {
+  const send = async (chunk) => {
     if (closed || server.readyState !== 1) return;
+    if (onTraffic && chunk?.length) await onTraffic(0, chunk.length);
     try { server.send(chunk); } catch { try { server.close(1011); } catch {} }
   };
 
@@ -422,7 +423,7 @@ export async function handleVless(server, route, earlyData) {
 
   const startPump = (activeReader, retryProxyIp = null) => {
     let received = false;
-    activeReader.pump((chunk) => { received = true; send(chunk); })
+    activeReader.pump(async (chunk) => { received = true; await send(chunk); })
       .then(async () => {
         if (!received && retryProxyIp && !retriedProxyIp && !closed) {
           retriedProxyIp = true;
@@ -442,6 +443,7 @@ export async function handleVless(server, route, earlyData) {
 
   const ingest = async (data) => {
     if (closed) return;
+    if (onTraffic && data?.length) await onTraffic(data.length, 0);
     if (!ready) {
       buffer = concat(buffer, data);
       if (buffer.length > MAX_HEADER_BYTES) { closeWs(1009); return; }

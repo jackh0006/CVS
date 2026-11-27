@@ -1,6 +1,6 @@
 const BASE = location.pathname.replace(/\/index\.html$/, '').replace(/\/+$/, '');
 const root = document.getElementById('app');
-const app = { S: null, META: null, view: 'dashboard', edit: null, dirty: false, linkNodeId: null, linkArtifacts: null, linkWarnings: [], sessions: [], sessionTimer: null };
+const app = { S: null, META: null, view: 'dashboard', edit: null, dirty: false, linkNodeId: null, linkArtifacts: null, linkWarnings: [], sessions: [], sessionTimer: null, usage: null, usageTimer: null };
 
 const ICONS = {
   grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
@@ -70,6 +70,16 @@ function fmt(iso) {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
   return date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+function fmtBytes(value) {
+  const bytes = Math.max(0, Number(value) || 0);
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  const units = ['KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
+  let amount = bytes / 1024;
+  let unit = 0;
+  while (amount >= 1024 && unit < units.length - 1) { amount /= 1024; unit++; }
+  return `${amount >= 10 ? amount.toFixed(1) : amount.toFixed(2)} ${units[unit]}`;
 }
 
 async function api(path, options = {}) {
@@ -279,6 +289,11 @@ function renderDashboard() {
   const enabled = S.nodes.filter((n) => n.enabled).length;
   const edgeHost = S.settings.edgeHost;
   const ready = Boolean(edgeHost);
+  const usage = app.usage;
+  const used = Number(usage?.total) || 0;
+  const limit = Number(usage?.limitBytes) || 0;
+  const remaining = limit ? Math.max(0, limit - used) : null;
+  const percent = limit ? Math.min(100, (used / limit) * 100) : 0;
 
   return `
     <div class="panel hero">
@@ -299,6 +314,14 @@ function renderDashboard() {
       <div class="panel-head"><h2>DNS over HTTPS</h2></div>
       ${dnsUrl() ? codeBlock('dashboard-dns-url', dnsUrl()) : '<p>Set a Private DNS URL in Setup.</p>'}
       ${S.settings.privateDnsUrl && S.settings.privateDnsUrl !== dnsUrl() ? `<details><summary>Private DNS endpoint</summary>${codeBlock('dashboard-private-dns-url', S.settings.privateDnsUrl)}</details>` : ''}
+    </section>
+
+    <section class="panel">
+      <div class="panel-head"><h2>Daily relay usage</h2><span class="spacer"></span>${limit ? badge(remaining > 0 ? `${fmtBytes(remaining)} left` : 'Limit reached', remaining > 0 ? 'ok' : 'warn') : badge('No cap', 'off')}<button class="btn small" data-action="refresh-usage">${icon('refresh', 14)} Refresh</button></div>
+      <div class="usage-reading"><strong>${fmtBytes(used)}</strong><span>transferred today · ${limit ? `${fmtBytes(limit)} daily limit` : 'unlimited'}</span></div>
+      <div class="usage-bar" aria-label="Daily relay usage"><i style="width:${percent}%"></i></div>
+      <div class="usage-meta"><span>↑ ${fmtBytes(usage?.up || 0)} upload</span><span>↓ ${fmtBytes(usage?.down || 0)} download</span><span>${usage?.updatedAt ? `updated ${esc(fmt(usage.updatedAt))}` : 'Waiting for relay traffic'}</span></div>
+      <div class="notice" style="margin-top:12px">Counts encrypted bytes through CVS, refreshed during active traffic and when a connection closes. Set <b>Daily relay limit</b> in Setup to show and enforce a shared daily budget; 0 means unlimited.</div>
     </section>
 
     <div class="panel">
@@ -853,6 +876,7 @@ function renderSettings() {
           <label class="field"><span>Blocked destination ports</span><input type="text" name="blockPorts" value="${esc((s.blockPorts || []).join(', '))}" class="mono"><span class="help">25 is always blocked by Workers.</span></label>
           <label class="check"><input type="checkbox" name="allowCfDest" ${s.allowCfDest ? 'checked' : ''}><span>Attempt direct to Cloudflare IPs</span></label>
           <label class="field"><span>Max header bytes</span><input type="number" name="maxHeaderBytes" value="${s.maxHeaderBytes}" min="1024" max="16384"></label>
+          <label class="field"><span>Daily relay limit (GiB)</span><input type="number" name="dailyLimitGiB" value="${Number(s.dailyLimitGiB) || 0}" min="0" max="1048576" step="0.01"><span class="help">Shared across all CVS traffic. 0 means unlimited. The edge closes active connections after the measured cap is reached.</span></label>
         </div>
       </div>
 
@@ -926,6 +950,12 @@ async function refreshSessions() {
   const data = await api('/sessions');
   app.sessions = data.sessions || [];
   if (app.view === 'sessions') render();
+}
+
+async function refreshUsage() {
+  const data = await api('/usage');
+  app.usage = data;
+  if (app.view === 'dashboard') render();
 }
 
 function renderAudit() {
@@ -1229,6 +1259,7 @@ async function handleForm(form) {
       blockPorts: parseList(fd.get('blockPorts')).map(Number).filter((p) => Number.isInteger(p)),
       allowCfDest: fd.get('allowCfDest') === 'on',
       maxHeaderBytes: Number(fd.get('maxHeaderBytes')) || 4096,
+      dailyLimitGiB: Math.max(0, Number(fd.get('dailyLimitGiB')) || 0),
       coverEnabled: fd.get('coverEnabled') === 'on',
       coverHtml: String(fd.get('coverHtml') || ''),
       notFoundHtml: String(fd.get('notFoundHtml') || '')
@@ -1523,6 +1554,10 @@ async function handleAction(action, el) {
     await refreshSessions();
     return;
   }
+  if (action === 'refresh-usage') {
+    await refreshUsage();
+    return;
+  }
   if (action === 'kill-session') {
     await api('/sessions', { method: 'POST', body: { id: el.dataset.id, action: 'kill' } });
     toast('Disconnect requested.', 'ok');
@@ -1625,12 +1660,17 @@ root.addEventListener('click', async (event) => {
   const nav = event.target.closest('[data-nav]');
   if (nav) {
     if (app.sessionTimer) { clearInterval(app.sessionTimer); app.sessionTimer = null; }
+    if (app.usageTimer) { clearInterval(app.usageTimer); app.usageTimer = null; }
     app.view = nav.dataset.nav;
     app.edit = null;
     render();
     if (app.view === 'sessions') {
       refreshSessions().catch((error) => toast(error.message, 'err'));
       app.sessionTimer = setInterval(() => refreshSessions().catch(() => {}), 10000);
+    }
+    if (app.view === 'dashboard') {
+      refreshUsage().catch((error) => toast(error.message, 'err'));
+      app.usageTimer = setInterval(() => refreshUsage().catch(() => {}), 10000);
     }
     return;
   }
@@ -1707,7 +1747,10 @@ async function boot() {
     app.META = data.meta;
     app.dirty = false;
     app.view = 'dashboard';
+    try { app.usage = await api('/usage'); } catch { app.usage = null; }
     render();
+    if (app.usageTimer) clearInterval(app.usageTimer);
+    app.usageTimer = setInterval(() => refreshUsage().catch(() => {}), 10000);
   } catch (error) {
     renderLogin(error.message);
   }

@@ -111,6 +111,7 @@ export function defaultSettings(env = {}) {
     customCdn: '',
     fallbackDomain: '',
     liveSessions: true,
+    dailyLimitGiB: 0,
     chainProxy: { type: '', host: '', port: 0, username: '', password: '' },
     blockPorts: [25],
     allowCfDest: false,
@@ -241,6 +242,9 @@ export function normalizeState(input, env = {}) {
   settings.allowLan = settings.allowLan === true;
   settings.tcpFastOpen = settings.tcpFastOpen === true;
   settings.liveSessions = settings.liveSessions !== false;
+  settings.dailyLimitGiB = Number.isFinite(Number(settings.dailyLimitGiB))
+    ? Math.min(1048576, Math.max(0, Number(settings.dailyLimitGiB)))
+    : 0;
   settings.remoteDns = typeof settings.remoteDns === 'string' ? settings.remoteDns.trim() : '';
   settings.privateDnsUrl = typeof settings.privateDnsUrl === 'string' ? settings.privateDnsUrl.trim() : '';
   settings.customCdn = typeof settings.customCdn === 'string' ? settings.customCdn.trim() : '';
@@ -369,6 +373,9 @@ export function validateState(input, env = {}) {
   }
   if (!Number.isInteger(state.settings.pingInterval) || state.settings.pingInterval < 0 || state.settings.pingInterval > 1440) {
     err(errors, 'settings.pingInterval', 'Ping interval must be 0–1440 minutes.');
+  }
+  if (!Number.isFinite(state.settings.dailyLimitGiB) || state.settings.dailyLimitGiB < 0 || state.settings.dailyLimitGiB > 1048576) {
+    err(errors, 'settings.dailyLimitGiB', 'Daily traffic limit must be between 0 and 1,048,576 GiB.');
   }
   if (state.settings.chainProxy.type) {
     const chain = state.settings.chainProxy;

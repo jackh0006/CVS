@@ -159,7 +159,14 @@ test('compiles custom CDN, IPv6, fallback, TFO, DNS and chain proxy', () => {
   const edge = buildEdgeConfig(state);
   assert.equal(edge.settings.fallbackDomain, 'example.org');
   assert.equal(edge.settings.liveSessions, false);
+  assert.equal(edge.settings.dailyLimitBytes, 0);
   assert.equal(edge.routes[node.transport.path].ipv6, false);
+});
+
+test('compiles the global daily relay limit into bytes', () => {
+  const state = normalizeState(defaultState(ENV), ENV);
+  state.settings.dailyLimitGiB = 2.5;
+  assert.equal(buildEdgeConfig(state).settings.dailyLimitBytes, 2684354560);
 });
 
 test('compiles the private DNS path and rejects conflicts', () => {

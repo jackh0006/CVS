@@ -326,6 +326,21 @@ async function handleApi(request, env, sub, url) {
     return json({ error: 'Session hub binding is missing.' }, 503);
   }
 
+  if (sub === 'usage' && method === 'GET') {
+    if (!env.SESSION_HUB) return json({ error: 'Session hub binding is missing.' }, 503);
+    const response = await env.SESSION_HUB.fetch('https://hub/usage');
+    const usage = await response.json();
+    if (!response.ok) return json(usage, response.status);
+    const state = await loadState(env);
+    const limitBytes = Math.floor(Math.max(0, Number(state.settings.dailyLimitGiB) || 0) * 1024 * 1024 * 1024);
+    return json({
+      ...usage,
+      limitBytes,
+      remainingBytes: limitBytes ? Math.max(0, limitBytes - (Number(usage.total) || 0)) : null,
+      limited: limitBytes > 0
+    });
+  }
+
   if (sub === 'sessions' && method === 'POST') {
     const body = await readJson(request);
     const id = String(body.id || '');

@@ -471,6 +471,7 @@ export function buildEdgeConfig(state, at = Date.now()) {
       ipv6: state.settings.ipv6 !== false,
       fallbackDomain: state.settings.fallbackDomain || '',
       liveSessions: state.settings.liveSessions !== false,
+      dailyLimitBytes: Math.floor(Math.max(0, Number(state.settings.dailyLimitGiB) || 0) * 1024 * 1024 * 1024),
       coverEnabled: state.settings.coverEnabled !== false,
       coverHtml: state.settings.coverHtml || '',
       notFoundHtml: state.settings.notFoundHtml || ''

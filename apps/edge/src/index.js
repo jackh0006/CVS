@@ -104,8 +104,9 @@ function notFound(config) {
   });
 }
 
-async function trackSession(env, request, route, path, enabled, server) {
-  if (!enabled || !env.SESSION_HUB) return () => {};
+async function trackSession(env, request, route, path, visible, limitBytes, server) {
+  const noop = { stop: () => Promise.resolve(), traffic: () => Promise.resolve() };
+  if (!env.SESSION_HUB) return noop;
   const id = crypto.randomUUID();
   const requestHub = async (endpoint, payload) => {
     const response = await env.SESSION_HUB.fetch(`https://hub/${endpoint}`, {
@@ -123,42 +124,65 @@ async function trackSession(env, request, route, path, enabled, server) {
       path,
       ip: request.headers.get('cf-connecting-ip') || '',
       country: request.headers.get('cf-ipcountry') || '',
-      ua: request.headers.get('user-agent') || ''
+      ua: request.headers.get('user-agent') || '',
+      visible
     });
   } catch {
-    return () => {};
+    return noop;
   }
 
   let stopped = false;
   let pending = false;
   let timer;
-  const stop = () => {
-    if (stopped) return;
-    stopped = true;
-    clearInterval(timer);
-    env.SESSION_HUB.fetch('https://hub/remove', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ id })
-    }).catch(() => {});
-  };
-  timer = setInterval(async () => {
-    if (stopped || pending) return;
+  let up = 0;
+  let down = 0;
+  const flushTraffic = async (poll = false) => {
+    if (pending || (!poll && !up && !down)) return;
     pending = true;
+    const sentUp = up;
+    const sentDown = down;
+    up = 0;
+    down = 0;
     try {
-      const status = await requestHub('touch', { id });
-      if (status.kill) {
-        try { server.close(1000, 'removed by owner'); } catch {}
-        stop();
+      const status = await requestHub('touch', { id, up: sentUp, down: sentDown, limitBytes });
+      if (status.kill || status.limitReached) {
+        try { server.close(1000, status.limitReached ? 'daily traffic limit reached' : 'removed by owner'); } catch {}
       }
     } catch {
-      // Tracking failures must never interrupt the relay.
+      up += sentUp;
+      down += sentDown;
     } finally {
       pending = false;
     }
+  };
+  const traffic = async (nextUp, nextDown) => {
+    if (stopped) return;
+    up += Math.max(0, Number(nextUp) || 0);
+    down += Math.max(0, Number(nextDown) || 0);
+    if (up + down >= 256 * 1024) await flushTraffic();
+  };
+  const stop = async () => {
+    if (stopped) return;
+    stopped = true;
+    clearInterval(timer);
+    const sentUp = up;
+    const sentDown = down;
+    up = 0;
+    down = 0;
+    try {
+      await env.SESSION_HUB.fetch('https://hub/remove', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id, up: sentUp, down: sentDown })
+      });
+    } catch {}
+  };
+  timer = setInterval(async () => {
+    if (stopped) return;
+    await flushTraffic(true);
   }, 15_000);
 
-  return stop;
+  return { stop, traffic };
 }
 
 export default {
@@ -180,9 +204,9 @@ export default {
         const pair = new WebSocketPair();
         const [client, server] = Object.values(pair);
         server.accept();
-        const stopTracking = await trackSession(env, request, route, url.pathname, config.settings?.liveSessions !== false, server);
-        server.addEventListener('close', stopTracking);
-        handleVless(server, route, decodeEarlyData(request.headers.get('sec-websocket-protocol'))).catch(() => {
+        const tracking = await trackSession(env, request, route, url.pathname, config.settings?.liveSessions !== false, config.settings?.dailyLimitBytes || 0, server);
+        server.addEventListener('close', () => { tracking.stop().catch(() => {}); });
+        handleVless(server, route, decodeEarlyData(request.headers.get('sec-websocket-protocol')), tracking.traffic).catch(() => {
           try { server.close(1011); } catch {}
         });
         return new Response(null, { status: 101, webSocket: client });

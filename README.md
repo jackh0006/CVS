@@ -340,6 +340,10 @@ This is for hostname-based TLS sites on TCP 443. It cannot carry UDP/QUIC, IP-li
 
 ## Private DNS (DoH) and self-service settings
 
+## Live daily relay usage
+
+The dashboard shows the encrypted traffic that crossed CVS today, split into upload and download, with a strongly consistent live counter. In **Setup → Policy**, set **Daily relay limit (GiB)** to a shared cap for all CVS traffic; the dashboard then shows the amount left and the edge closes active connections after the next measured traffic batch reaches the cap. Set it to `0` for unlimited traffic. This is relay byte accounting, not a Cloudflare billing or request-quota meter. Because a subscription can share node credentials, the cap is global rather than falsely claiming per-user attribution.
+
 The edge serves its own **DNS-over-HTTPS** endpoint, normally at:
 
 ```text
