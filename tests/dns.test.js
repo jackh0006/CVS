@@ -30,6 +30,16 @@ test('DNS Worker serves the cover page, DoH JSON and a custom path', async (t) =
   assert.equal(response.status, 200);
 });
 
+test('DNS Worker defaults to the standard path and retains the legacy path', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({ Status: 0 }), {
+    headers: { 'content-type': 'application/dns-json' }
+  }));
+  const standard = await worker.fetch(new Request('https://dns.test/dns-query?name=example.com'), {});
+  const legacy = await worker.fetch(new Request('https://dns.test/api/resolve?name=example.com'), {});
+  assert.equal(standard.status, 200);
+  assert.equal(legacy.status, 200);
+});
+
 test('DNS Worker hides unknown paths', async () => {
   const response = await worker.fetch(new Request('https://dns.test/private'), {});
   assert.equal(response.status, 404);

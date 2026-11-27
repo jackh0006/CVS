@@ -107,7 +107,9 @@ If you paste a Cloudflare IP into a server, it is saved to **My Cloudflare IPs**
 
 In the server editor, choose VLESS and edit its UUIDs, or choose Trojan and enter its password. Publish and refresh the client subscription after rotating credentials. A published custom domain must also be bound to the edge Worker in Cloudflare. The custom CDN setting changes the dial address of default workers.dev nodes while preserving the TLS and WebSocket host.
 
-The DNS Worker accepts RFC 8484 GET and POST queries at `/api/resolve`. Under **Settings → Client & network**, Remote DNS overrides the private DoH URL for full profiles. Local DNS opens port 1053 on the client. Allow LAN is off by default because it exposes local listeners to the network. Xray and sing-box use proxy port 1080 and Mihomo uses 7890. Keep best-ping disabled for a single node. A node’s Raw ProxyIP fallback is an edge-side retry after direct dialing fails or returns no data. The chain proxy is a client-side hop on the way to the edge.
+The DNS Worker accepts RFC 8484 GET and POST queries at the standard `/dns-query` endpoint (the legacy `/api/resolve` path remains available for existing clients). Under **Settings → Client & network**, Remote DNS overrides the private DoH URL for full profiles. Local DNS opens port 1053 on the client. Allow LAN is off by default because it exposes local listeners to the network. Xray and sing-box use proxy port 1080 and Mihomo uses 7890. Keep best-ping disabled for a single node. A node’s Raw ProxyIP fallback is an edge-side retry after direct dialing fails or returns no data. The chain proxy is a client-side hop on the way to the edge.
+
+Under **IPs & proxies**, the Server matrix can create up to 32 distinct VLESS or Trojan nodes in one operation. Each selected Cloudflare IP and optional ProxyIP relay pairing receives its own route and credentials; update subscriptions after publishing.
 
 Enable live tracking, publish, then open **Sessions**. Each row represents an authenticated TCP connection. Remove closes that stream. The client can reconnect until its credentials are changed. Session metadata includes the node, path, client IP, country, user agent and timestamps while the connection is open.
 
@@ -326,7 +328,7 @@ SOCKS5 and HTTP CONNECT are separate upstream protocols. Select them only when y
 The edge serves its own **DNS-over-HTTPS** endpoint, normally at:
 
 ```text
-https://<edge-host>/api/resolve
+https://<edge-host>/dns-query
 ```
 
 It relays to Cloudflare DoH over the same normal-looking host as the connection, so the local network sees only one HTTPS site. Use it as:

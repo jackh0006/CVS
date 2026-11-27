@@ -2,6 +2,11 @@
 
 All notable changes are documented here.
 
+## 1.7.0 — 2026-11-27
+
+- Added the Server matrix, which creates up to 32 separate VLESS or Trojan nodes from selected Cloudflare IP and ProxyIP relay pairings.
+- New dedicated DoH Workers use the standard `/dns-query` endpoint; `/api/resolve` remains supported for existing clients.
+
 ## 1.6.2 — 2026-11-27
 
 - Fixed installer health checks when Cloudflare access is intentionally routed through `HTTP(S)_PROXY` or `ALL_PROXY`.

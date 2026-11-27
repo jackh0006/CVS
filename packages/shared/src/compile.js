@@ -231,7 +231,7 @@ export function buildNodeArtifacts(node, state, name = node.name) {
 
 function resolver(settings) {
   return settings.remoteDns || settings.privateDnsUrl ||
-    (settings.edgeHost ? `https://${settings.edgeHost}${settings.dnsPath || '/api/resolve'}` : 'https://1.1.1.1/dns-query');
+    (settings.edgeHost ? `https://${settings.edgeHost}${settings.dnsPath || '/dns-query'}` : 'https://1.1.1.1/dns-query');
 }
 
 function listenAddress(settings) {
@@ -457,7 +457,7 @@ export function buildEdgeConfig(state, at = Date.now()) {
     settings: {
       edgeHost: state.settings.edgeHost || '',
       dohUrl: state.settings.dohUrl,
-      dnsPath: state.settings.dnsPath || '/api/resolve',
+      dnsPath: state.settings.dnsPath || '/dns-query',
       privateDnsUrl: state.settings.privateDnsUrl || '',
       ipv6: state.settings.ipv6 !== false,
       fallbackDomain: state.settings.fallbackDomain || '',

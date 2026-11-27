@@ -1,5 +1,6 @@
 import { handleDoh } from '../../../packages/shared/src/doh.js';
-const DEFAULT_PATH = '/api/resolve';
+const DEFAULT_PATH = '/dns-query';
+const LEGACY_PATH = '/api/resolve';
 
 const COVER = `<!doctype html>
 <html lang="en">
@@ -54,7 +55,7 @@ function dnsPath(env) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname === dnsPath(env)) return handleDoh(request, url);
+    if (url.pathname === dnsPath(env) || url.pathname === LEGACY_PATH) return handleDoh(request, url);
     if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
       return new Response(COVER, {
         headers: {

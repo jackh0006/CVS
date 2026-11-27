@@ -289,6 +289,10 @@ details.panel > .details-body { padding: 0 20px 20px; }
 .pill-row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
 .field-row { display: flex; gap: 8px; align-items: end; }
 .field-row .field { flex: 1; }
+.matrix-picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px; max-height: 250px; overflow: auto; padding: 2px; }
+.matrix-picks .check { min-width: 0; align-items: flex-start; }
+.matrix-picks .check span { overflow-wrap: anywhere; }
+.matrix-picks small { margin-left: auto; color: var(--faint); font-size: 10px; overflow-wrap: anywhere; }
 @media (max-width: 760px) { .link-grid { grid-template-columns: 1fr; } .hero .btn { margin-left: 0; } }
 
 /* CVS visual system: local-only effects, motion respects user preferences. */

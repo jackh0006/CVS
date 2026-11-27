@@ -150,7 +150,7 @@ function dnsUrl() {
   const configured = app.S?.settings.remoteDns || app.S?.settings.privateDnsUrl;
   if (configured) return configured;
   const host = (app.META && app.META.edgeHost) || (app.S && app.S.settings.edgeHost) || '';
-  const path = (app.S && app.S.settings.dnsPath) || '/api/resolve';
+  const path = (app.S && app.S.settings.dnsPath) || '/dns-query';
   return host ? `https://${host}${path}` : '';
 }
 
@@ -650,6 +650,7 @@ function renderUserEditor() {
 
 function renderAddresses() {
   const S = app.S;
+  const matrixIps = S.ipPools.flatMap((pool) => pool.addresses.map((address) => ({ pool, address })));
   return `
     <div class="panel hero">
       <div>
@@ -657,6 +658,18 @@ function renderAddresses() {
         <h2>Cloudflare IPs, proxy IPs, and domains</h2>
         <p>You do not need any of these for a working server. They are for speed, stealth, or fixing sites that are themselves behind Cloudflare.</p>
       </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head"><h2>Server matrix</h2><span class="spacer"></span><span class="faint">One IP + one relay per generated server</span></div>
+      <div class="notice info"><b>Generate separate, valid profiles at scale.</b> Choose Cloudflare IPs and optional ProxyIP relays. CVS creates an individual server with its own path and credentials for every pairing; it never puts multiple competing dial addresses into one VLESS profile.</div>
+      <form data-form="matrix" class="form-grid" style="margin-top:14px">
+        <label class="field"><span>Server name prefix</span><input name="prefix" maxlength="42" value="CVS" placeholder="CVS"></label>
+        <label class="field"><span>Protocol</span><select name="protocol">${option('vless', 'VLESS', 'vless')}${option('trojan', 'Trojan', 'vless')}</select></label>
+        <div class="field full"><span>Cloudflare IPs</span><div class="matrix-picks">${matrixIps.map(({ pool, address }) => `<label class="check"><input type="checkbox" name="cfIp" value="${esc(address)}"><span class="mono">${esc(address)}</span><small>${esc(pool.name)}</small></label>`).join('') || '<div class="notice">Add Cloudflare IPs above first. You can still create a normal automatic server from Servers.</div>'}</div></div>
+        <div class="field full"><span>ProxyIP relays (optional)</span><div class="matrix-picks">${S.upstreams.map((u) => `<label class="check"><input type="checkbox" name="upstreamId" value="${esc(u.id)}"><span>${esc(u.name)}</span><small class="mono">${esc(u.host)}:${u.port}</small></label>`).join('') || '<div class="notice">No relay selected means direct Workers egress for each IP.</div>'}</div></div>
+        <div class="field full"><span class="help">Maximum 32 generated servers per run. Generated nodes are saved and published immediately. Existing users with no node restriction receive new enabled nodes automatically.</span><button class="btn primary" type="submit" ${matrixIps.length ? '' : 'disabled'}>${icon('plus', 14)} Generate server matrix</button></div>
+      </form>
     </div>
 
     <div class="panel">
@@ -737,7 +750,7 @@ function renderSettings() {
           <label class="field full"><span>Edge host / custom domain</span><input type="text" name="edgeHost" value="${esc(s.edgeHost)}" class="mono" placeholder="your-domain.com or worker.workers.dev"><span class="help">The hostname of the deployed edge Worker or a custom domain bound to it (no https://). Nodes that used the old host for SNI/Host are updated automatically.</span></label>
           <label class="field"><span>Workspace title</span><input type="text" name="panelTitle" value="${esc(s.panelTitle)}" maxlength="40"></label>
           <label class="field"><span>Subscription update interval (hours)</span><input type="number" name="subscriptionUpdateHours" value="${s.subscriptionUpdateHours}" min="1" max="168"></label>
-          <label class="field full"><span>Private DNS path</span><input type="text" name="dnsPath" value="${esc(s.dnsPath || '/api/resolve')}" class="mono"><span class="help">The DoH endpoint on the edge, e.g. <span class="mono">/api/resolve</span>. Use a normal-looking API path. Publishing applies it.</span></label>
+          <label class="field full"><span>Private DNS path</span><input type="text" name="dnsPath" value="${esc(s.dnsPath || '/dns-query')}" class="mono"><span class="help">The DoH endpoint on the edge, e.g. <span class="mono">/dns-query</span>. Publishing applies it.</span></label>
         </div>
       </div>
 
@@ -759,7 +772,7 @@ function renderSettings() {
           <label class="check"><input type="checkbox" name="tcpFastOpen" ${s.tcpFastOpen ? 'checked' : ''}><span>TCP Fast Open</span></label>
           <label class="check"><input type="checkbox" name="liveSessions" ${s.liveSessions !== false ? 'checked' : ''}><span>Track live sessions</span></label>
           <label class="field"><span>Best ping interval (minutes)</span><input type="number" name="pingInterval" value="${s.pingInterval || 0}" min="0" max="1440"><span class="help">0 disables latency checks.</span></label>
-          <label class="field full"><span>Private DNS URL (DoH)</span><input type="text" name="privateDnsUrl" value="${esc(s.privateDnsUrl || '')}" class="mono" placeholder="https://.../api/resolve"><span class="help">Used by full client profiles when Remote DNS is empty.</span></label>
+          <label class="field full"><span>Private DNS URL (DoH)</span><input type="text" name="privateDnsUrl" value="${esc(s.privateDnsUrl || '')}" class="mono" placeholder="https://.../dns-query"><span class="help">Used by full client profiles when Remote DNS is empty.</span></label>
           <label class="field"><span>Remote DNS</span><input type="text" name="remoteDns" value="${esc(s.remoteDns || '')}" class="mono" placeholder="Leave empty to use Private DNS"><span class="help">HTTPS resolver URL for generated profiles.</span></label>
           <label class="field"><span>Custom CDN</span><input type="text" name="customCdn" value="${esc(s.customCdn || '')}" class="mono" placeholder="cdn.example.com or IP"><span class="help">Overrides the address for workers.dev nodes. SNI/Host stay the edge host.</span></label>
           <label class="field"><span>Fallback domain</span><input type="text" name="fallbackDomain" value="${esc(s.fallbackDomain || '')}" class="mono" placeholder="example.com"><span class="help">Unknown edge paths are fetched from this site.</span></label>
@@ -1141,7 +1154,7 @@ async function handleForm(form) {
       defaultAlpn: parseList(fd.get('defaultAlpn')),
       defaultEarlyData: Number(fd.get('defaultEarlyData')) || 0,
       subscriptionUpdateHours: Number(fd.get('subscriptionUpdateHours')) || 12,
-      dnsPath: String(fd.get('dnsPath') || '').trim() || '/api/resolve',
+      dnsPath: String(fd.get('dnsPath') || '').trim() || '/dns-query',
       privateDnsUrl: String(fd.get('privateDnsUrl') || '').trim(),
       ipv6: fd.get('ipv6') === 'on',
       localDns: fd.get('localDns') === 'on',
@@ -1216,6 +1229,41 @@ async function handleForm(form) {
     });
     await save();
     await publish({ silent: true });
+    render();
+    return;
+  }
+
+  if (name === 'matrix') {
+    const fd = new FormData(form);
+    const ips = [...new Set(fd.getAll('cfIp').map(String).filter(Boolean))];
+    const upstreamIds = [...new Set(fd.getAll('upstreamId').map(String).filter(Boolean))];
+    if (!ips.length) throw new Error('Select at least one Cloudflare IP.');
+    const relays = upstreamIds.length ? upstreamIds : [''];
+    const count = ips.length * relays.length;
+    if (count > 32) throw new Error(`This selection would create ${count} servers. Limit one batch to 32.`);
+    const prefix = String(fd.get('prefix') || '').trim() || 'CVS';
+    const protocol = String(fd.get('protocol') || 'vless') === 'trojan' ? 'trojan' : 'vless';
+    const host = app.S.settings.edgeHost || app.META.edgeHost || '';
+    let number = 0;
+    for (const address of ips) {
+      for (const upstreamId of relays) {
+        number += 1;
+        const relay = app.S.upstreams.find((item) => item.id === upstreamId);
+        const node = blankNode();
+        node.name = `${prefix} ${number} · ${address}${relay ? ` · ${relay.name}` : ''}`.slice(0, 64);
+        node.protocol = protocol;
+        node.address = { mode: 'cfip', value: address, port: 443 };
+        node.security.sni = host;
+        node.security.host = host;
+        node.upstreamId = upstreamId;
+        if (protocol === 'trojan') node.auth = { uuids: [], password: token(24) };
+        app.S.nodes.push(node);
+      }
+    }
+    await save();
+    await publish({ silent: true });
+    toast(`Created and published ${count} server${count === 1 ? '' : 's'}.`, 'ok');
+    app.view = 'nodes';
     render();
   }
 }

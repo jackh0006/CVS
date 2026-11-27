@@ -100,7 +100,7 @@ export function defaultSettings(env = {}) {
     notFoundHtml: DEFAULT_404_HTML,
     echAuto: true,
     dohUrl: 'https://cloudflare-dns.com/dns-query',
-    dnsPath: '/api/resolve',
+    dnsPath: '/dns-query',
     privateDnsUrl: env.PRIVATE_DNS_URL || '',
     ipv6: true,
     localDns: true,
@@ -233,9 +233,9 @@ export function normalizeState(input, env = {}) {
   settings.subscriptionUpdateHours = Number.isInteger(settings.subscriptionUpdateHours)
     ? settings.subscriptionUpdateHours
     : 12;
-  settings.dnsPath = typeof settings.dnsPath === 'string' && settings.dnsPath.trim() ? settings.dnsPath.trim() : '/api/resolve';
+  settings.dnsPath = typeof settings.dnsPath === 'string' && settings.dnsPath.trim() ? settings.dnsPath.trim() : '/dns-query';
   if (!settings.dnsPath.startsWith('/')) settings.dnsPath = `/${settings.dnsPath}`;
-  settings.dnsPath = settings.dnsPath.replace(/\/+$/, '') || '/api/resolve';
+  settings.dnsPath = settings.dnsPath.replace(/\/+$/, '') || '/dns-query';
   settings.ipv6 = settings.ipv6 !== false;
   settings.localDns = settings.localDns !== false;
   settings.allowLan = settings.allowLan === true;
