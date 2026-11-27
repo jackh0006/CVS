@@ -1,15 +1,17 @@
 {
   "name": "cv",
-  "version": "1.4.0",
+  "version": "1.5.0-beta",
   "private": true,
   "type": "module",
-  "description": "CV — a private VLESS-over-Cloudflare-Workers relay with a stealth control panel and a one-command installer.",
+  "description": "CV \u2014 a private VLESS-over-Cloudflare-Workers relay with a stealth control panel and a one-command installer.",
   "scripts": {
-    "test": "node --test tests/vless.test.js tests/ip.test.js tests/compile.test.js",
+    "test": "node --test tests/vless.test.js tests/ip.test.js tests/compile.test.js tests/network.test.js tests/dns.test.js tests/sessions.test.js",
     "install:cf": "node scripts/install.mjs",
     "deploy:edge": "npx --yes wrangler@4.70.0 deploy --config apps/edge/wrangler.generated.toml",
     "deploy:panel": "npx --yes wrangler@4.70.0 deploy --config apps/panel/wrangler.generated.toml",
-    "check": "node --check apps/edge/src/index.js && node --check apps/edge/src/relay.js && node --check apps/panel/src/index.js && node --check apps/panel/public/app.js && node --check scripts/install.mjs"
+    "check": "node --check apps/edge/src/index.js && node --check apps/edge/src/relay.js && node --check apps/panel/src/index.js && node --check apps/panel/public/app.js && node --check apps/dns/src/index.js && node --check apps/sessions/src/index.js && node --check scripts/install.mjs",
+    "deploy:dns": "npx --yes wrangler@4.70.0 deploy --config apps/dns/wrangler.generated.toml",
+    "deploy:sessions": "npx --yes wrangler@4.70.0 deploy --config apps/sessions/wrangler.generated.toml"
   },
   "engines": {
     "node": ">=20"
