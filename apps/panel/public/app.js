@@ -652,6 +652,39 @@ function renderUserEditor() {
 function renderAddresses() {
   const S = app.S;
   const matrixIps = S.ipPools.flatMap((pool) => pool.addresses.map((address) => ({ pool, address })));
+  const vpsInstall = `sudo apt-get update
+sudo apt-get install -y sniproxy
+sudo ufw allow OpenSSH
+sudo ufw allow 443/tcp
+sudo ufw enable`;
+  const vpsConfig = `user daemon
+group daemon
+pidfile /var/run/sniproxy.pid
+
+resolver {
+  nameserver 1.1.1.1
+  nameserver 1.0.0.1
+  mode ipv4_first
+}
+
+error_log {
+  syslog daemon
+  priority notice
+}
+
+listen 0.0.0.0 443 {
+  proto tls
+  table tls_destinations
+}
+
+table tls_destinations {
+  .*  *:443
+}`;
+  const vpsVerify = `sudo sniproxy -t -c /etc/sniproxy.conf
+sudo systemctl enable --now sniproxy
+sudo systemctl status sniproxy --no-pager
+sudo ss -ltnp | grep ':443'`;
+  const vpsExternalTest = `curl -I --resolve www.google.com:443:YOUR_VPS_PUBLIC_IP https://www.google.com`;
   return `
     <div class="panel hero">
       <div>
@@ -698,10 +731,30 @@ function renderAddresses() {
         <b>BPB-style ProxyIP:</b> select <b>Raw ProxyIP</b>, enter the provider IP/domain, and normally use port <b>443</b>. When a direct Cloudflare-target connection fails or returns no data, the Worker retries the raw TLS stream through this address. Your V2RayNG connection remains to the Cloudflare Worker.
         <br><b>SOCKS5 / HTTP:</b> use these only for a real relay that explicitly supports that protocol.
       </div>
+      <details class="vps-guide" open>
+        <summary><span class="guide-mark">1</span><span><b>Make your own Raw ProxyIP on a VPS</b><small>Debian 12 / Ubuntu 24.04 · SNI TCP relay · compatible with CVS and BPB-style Raw ProxyIP</small></span></summary>
+        <div class="vps-guide-body">
+          <div class="notice warn"><b>What this is:</b> a small relay on your VPS. It reads only the TLS server name (SNI), opens a connection to that hostname on port 443, and passes encrypted bytes through. It does <b>not</b> decrypt HTTPS. A normal VLESS/Xray server, a web server, or a fixed TCP forwarder is <b>not</b> a Raw ProxyIP.</div>
+          <div class="guide-steps">
+            <article class="guide-step"><span>1</span><div><h3>Prepare one VPS</h3><p>Use a VPS with a public IPv4 address and root or sudo SSH access. Do not install a control panel or another web server on port 443. Keep its IP somewhere safe; that is the address you will enter in CVS.</p></div></article>
+            <article class="guide-step"><span>2</span><div><h3>Install the relay and open only what it needs</h3><p>Run this on the VPS. The SSH rule is placed before enabling UFW so your SSH session stays reachable.</p>${codeBlock('vps-raw-install', vpsInstall)}</div></article>
+            <article class="guide-step"><span>3</span><div><h3>Put in the relay configuration</h3><p>Open <code>/etc/sniproxy.conf</code> with <code>sudoedit /etc/sniproxy.conf</code>, replace its contents with this, save, and exit. This listens on IPv4 TCP 443 and forwards TLS sites by their SNI name.</p>${codeBlock('vps-raw-config', vpsConfig)}</div></article>
+            <article class="guide-step"><span>4</span><div><h3>Validate before starting</h3><p>The first command must say the configuration is valid. Then the last command should show a listener on <code>:443</code>. From your own computer, replace the placeholder in the next command with the VPS IPv4; an HTTP status line confirms that SNI forwarding works. If either check fails, stop here and read the troubleshooting notes below.</p>${codeBlock('vps-raw-verify', vpsVerify)}<p>External TLS test:</p>${codeBlock('vps-raw-external-test', vpsExternalTest)}</div></article>
+            <article class="guide-step"><span>5</span><div><h3>Add it to CVS</h3><p>Below this guide, enter a name such as <b>My VPS SNI relay</b>, select <b>Raw ProxyIP (BPB)</b>, paste the VPS public IPv4 address, keep port <b>443</b>, and press <b>Save proxy IP</b>. Press <b>Test</b>; it checks whether CVS can open TCP to your VPS.</p></div></article>
+            <article class="guide-step"><span>6</span><div><h3>Attach it to each server</h3><p>Open <b>Servers</b>, edit the server, choose this entry in <b>ProxyIP fallback</b>, and save. Then refresh the subscription or download a new Xray JSON profile and reconnect V2rayNG. Each CVS server chooses its own fallback.</p></div></article>
+          </div>
+          <div class="guide-grid">
+            <div><h3>How traffic moves</h3><p><b>Phone → Cloudflare Worker → VPS SNI relay → HTTPS site.</b> The VPS is used only after the Worker’s direct TCP connection fails or returns no data. Raw ProxyIP is a fallback, not an always-on exit chain; the normal direct path remains fastest.</p></div>
+            <div><h3>What it can reach</h3><p>This configuration is for TLS websites on port 443 with a hostname/SNI. It cannot repair UDP, QUIC, IP-literal connections, or arbitrary non-TLS ports. Keep UDP/QUIC blocked in the client so browsers use normal TCP/TLS.</p></div>
+            <div><h3>Keep the VPS safe</h3><p>A wildcard SNI relay is publicly reachable and can be abused if discovered. Use a small dedicated VPS, keep it patched, do not place private services on the same network, monitor <code>journalctl -u sniproxy</code>, and remove the CVS relay entry when retiring it. CVS cannot reliably firewall this to Cloudflare Workers: Workers TCP egress does not use Cloudflare’s published web-proxy IP ranges.</p></div>
+          </div>
+          <div class="notice"><b>Quick fixes:</b> <code>Address already in use</code> means another service owns port 443—remove it or use an unused port in both the Sniproxy listener and CVS. <code>configuration invalid</code> means do not start the service; restore the file and correct the reported line. A successful TCP test but failed sites usually means the server was not saved with this ProxyIP selected, the client has not refreshed, or the destination is not TLS on port 443.</div>
+        </div>
+      </details>
       <form data-form="upstream" class="form-grid three">
-        <label class="field"><span>Name</span><input type="text" name="name" placeholder="My relay" required></label>
+        <label class="field"><span>Name</span><input type="text" name="name" placeholder="My VPS SNI relay" required></label>
         <label class="field"><span>Type</span><select name="type">${option('raw', 'Raw ProxyIP (BPB)', 'raw')}${option('socks5', 'SOCKS5', 'raw')}${option('http', 'HTTP CONNECT', 'raw')}</select></label>
-        <label class="field"><span>Host / IP</span><input type="text" name="host" placeholder="relay.example.net" required class="mono"></label>
+        <label class="field"><span>Host / IP</span><input type="text" name="host" placeholder="VPS public IPv4 or relay.example.net" required class="mono"></label>
         <label class="field"><span>Port</span><input type="number" name="port" value="443" min="1" max="65535"></label>
         <label class="field"><span>Username</span><input type="text" name="username" autocomplete="off"></label>
         <label class="field"><span>Password</span><input type="password" name="password" autocomplete="new-password"></label>

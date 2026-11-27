@@ -2,6 +2,11 @@
 
 All notable changes are documented here.
 
+## 1.7.2 — 2026-11-27
+
+- Added a complete, copyable in-panel VPS Raw ProxyIP guide for BPB-style SNI relays.
+- Documented the real fallback behavior, supported traffic, verification, recovery steps, and VPS safety boundaries.
+
 ## 1.7.1 — 2026-11-27
 
 - Hardened the downloadable Android Xray profile with explicit SOCKS/HTTP fallback listeners, protocol sniffing, deterministic proxy routing, and TCP fallback from blocked UDP/QUIC.

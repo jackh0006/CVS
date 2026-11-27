@@ -229,6 +229,24 @@ pre.code { background: var(--bg-soft); border: 1px solid var(--line); border-rad
 .hr { height: 1px; background: var(--line-soft); margin: 18px 0; }
 .notice { border: 1px solid var(--line); background: var(--panel-2); border-radius: 10px; padding: 12px 14px; color: var(--muted); font-size: 12.5px; }
 .notice b { color: var(--text); }
+.notice.warn { border-color: color-mix(in srgb, var(--warn) 28%, var(--line)); background: color-mix(in srgb, var(--warn-soft) 54%, var(--panel-2)); }
+.vps-guide { margin: 14px 0; border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line)); border-radius: var(--radius); background: linear-gradient(145deg, color-mix(in srgb, var(--accent-soft) 65%, var(--panel-2)), var(--panel)); overflow: hidden; }
+.vps-guide > summary { display: flex; align-items: center; gap: 11px; cursor: pointer; list-style: none; padding: 15px 16px; }
+.vps-guide > summary::-webkit-details-marker { display: none; }
+.vps-guide summary b { display: block; color: var(--text); }
+.vps-guide summary small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+.guide-mark, .guide-step > span { flex: none; display: grid; place-items: center; width: 25px; height: 25px; border-radius: 8px; color: var(--accent); background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 25%, var(--line)); font-weight: 700; font-size: 12px; }
+.vps-guide-body { padding: 0 16px 16px; display: grid; gap: 14px; }
+.guide-steps { display: grid; gap: 10px; }
+.guide-step { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 11px; padding: 12px; border: 1px solid var(--line-soft); border-radius: 11px; background: color-mix(in srgb, var(--panel) 78%, transparent); }
+.guide-step > span { border-radius: 50%; width: 25px; height: 25px; }
+.guide-step h3, .guide-grid h3 { font-size: 13px; margin: 1px 0 3px; }
+.guide-step p, .guide-grid p { color: var(--muted); font-size: 12.5px; margin: 0 0 10px; }
+.guide-step .code-block { margin-top: 10px; }
+.guide-step pre.code { max-height: 290px; }
+.guide-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.guide-grid > div { border: 1px solid var(--line-soft); border-radius: 11px; padding: 12px; background: var(--panel-2); }
+.guide-grid p { margin-bottom: 0; }
 .form-error { color: var(--err); font-size: 12.5px; margin-top: 10px; white-space: pre-line; }
 
 /* Toast */
@@ -393,5 +411,6 @@ tbody tr { transition: background .15s ease; }
 @keyframes signal-node { 50% { transform: scale(1.45); opacity: .52; } }
 
 @media (max-width: 980px) { .topbar-status { display: none; } .hero { grid-template-columns: minmax(0, 1fr) auto; } .hero-visual { display: none; } }
+@media (max-width: 720px) { .guide-grid { grid-template-columns: 1fr; } .vps-guide > summary { align-items: flex-start; } }
 @media (max-width: 660px) { .hero { grid-template-columns: 1fr; gap: 18px; min-height: 0; } .hero-actions { justify-content: flex-start; } .hero-actions .btn { width: 100%; } .topbar .badge { display: none; } }
 @media (prefers-reduced-motion: reduce) { .brand-mark::after, .signal-ring, .signal-core, .signal-node { animation: none !important; } .stat:hover { transform: none; } }

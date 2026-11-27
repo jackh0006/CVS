@@ -323,6 +323,21 @@ A Worker cannot open TCP to Cloudflare-hosted destinations. The edge now support
 
 SOCKS5 and HTTP CONNECT are separate upstream protocols. Select them only when your provider explicitly supplies that protocol and any required credentials. They are not BPB ProxyIP values.
 
+### Make a BPB-style Raw ProxyIP with your own VPS
+
+CVS has the same Raw ProxyIP model used by BPB panels: the Worker first tries its normal direct TCP connection, then (only if that connection fails or returns no bytes) it connects to the Raw ProxyIP and sends the destination TLS stream through it. The client still connects to the CVS Worker.
+
+For a VPS, this means you need an **SNI-aware TCP relay**. A VLESS/Xray server, Nginx website, or fixed TCP forwarder is not compatible: CVS sends the destination TLS ClientHello after connecting to the VPS, so the VPS must read the SNI hostname and relay it to that hostname on port 443. [SNIProxy](https://github.com/renaudallard/sniproxy) is a suitable implementation; it relays TLS by SNI without holding the HTTPS private keys.
+
+The **IPs & proxies** page in the panel contains the complete copyable Debian 12 / Ubuntu 24.04 guide. In short:
+
+1. Create a small VPS with a public IPv4 address and SSH/sudo access. Keep port 443 unused by other software.
+2. Install `sniproxy`, allow SSH and TCP 443 in the VPS firewall, then place the supplied wildcard SNI configuration in `/etc/sniproxy.conf`.
+3. Validate with `sudo sniproxy -t -c /etc/sniproxy.conf`, start it with `sudo systemctl enable --now sniproxy`, and confirm a listener on TCP 443.
+4. In CVS, save its public IP as **Raw ProxyIP (BPB)** on port `443`, test it, then choose it as **ProxyIP fallback** in each server and republish/refresh the client profile.
+
+This is for hostname-based TLS sites on TCP 443. It cannot carry UDP/QUIC, IP-literal traffic, or arbitrary non-TLS ports. Treat it as a public-facing service: use a dedicated, patched VPS; do not keep private services reachable from it; and monitor the service. The Worker’s TCP egress source IP is not Cloudflare’s public web-proxy IP list, so a reliable “Cloudflare IPs only” firewall rule cannot be used for this relay. The relay can see SNI, timing, and volume, but not encrypted HTTPS contents. The current [SNIProxy guide](https://github.com/renaudallard/sniproxy#quick-start) documents why SNI routing works without TLS decryption.
+
 ## Private DNS (DoH) and self-service settings
 
 The edge serves its own **DNS-over-HTTPS** endpoint, normally at:
