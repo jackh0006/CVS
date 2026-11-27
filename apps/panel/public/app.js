@@ -214,7 +214,7 @@ function navItem(view, label, iconName, count) {
 function render() {
   const S = app.S;
   if (!S) return renderLogin();
-  document.title = S.settings.panelTitle || 'Northline Studio';
+  document.title = `${S.settings.panelTitle || 'CVS'} · Control`;
   const published = S.lastPublishedAt;
   const unpublished = app.dirty || (published && (app.META.publishedRev || 0) < S.rev);
   const dirtyBadge = unpublished
@@ -227,8 +227,8 @@ function render() {
   root.innerHTML = `
     <aside class="sidebar">
       <div class="brand">
-        <div class="brand-mark"><span class="brand-letter">N</span></div>
-        <div><div class="brand-name">${esc(S.settings.panelTitle || 'Northline Studio')}</div><div class="brand-sub">Studio workspace</div></div>
+        <div class="brand-mark" aria-hidden="true"><span class="brand-letter">C</span></div>
+        <div><div class="brand-name">${esc(S.settings.panelTitle || 'CVS')}</div><div class="brand-sub">Private network control</div></div>
       </div>
       <nav class="nav">
         ${navItem('dashboard', 'Home', 'grid')}
@@ -247,8 +247,9 @@ function render() {
       <header class="topbar">
         <h1>${esc(pageTitle())}</h1>
         <span class="spacer"></span>
+        <span class="topbar-status"><i></i> Protected workspace</span>
         ${dirtyBadge}
-        <button type="button" class="btn ghost icon" data-action="theme" title="Toggle theme">${icon('sliders')}</button>
+        <button type="button" class="btn ghost icon" data-action="theme" title="Toggle colour theme">${icon('sliders')}</button>
         <button type="button" class="btn primary" data-action="publish">${icon('zap', 15)} Publish</button>
         <button type="button" class="btn ghost icon" data-action="logout" title="Sign out">${icon('logout')}</button>
       </header>
@@ -281,16 +282,17 @@ function renderDashboard() {
 
   return `
     <div class="panel hero">
-      <div>
+      <div class="hero-copy">
         <div class="eyebrow">Start here</div>
         <h2>One click: create a server and get your V2rayNG link</h2>
         <p>${ready
           ? 'We will create a server, a personal subscription, publish it, and show you a link to paste into V2rayNG.'
           : 'First set the edge host. It is printed by the installer, or you can paste it in Setup.'}</p>
       </div>
-      ${ready
+      <div class="hero-visual" aria-hidden="true"><span class="signal-ring ring-one"></span><span class="signal-ring ring-two"></span><span class="signal-core"><b></b></span><span class="signal-node node-one"></span><span class="signal-node node-two"></span></div>
+      <div class="hero-actions">${ready
         ? `<button type="button" class="btn primary" data-action="quick-create">${icon('zap', 16)} Create my server</button>`
-        : `<button type="button" class="btn primary" data-nav="settings">${icon('sliders', 16)} Set up edge host</button>`}
+        : `<button type="button" class="btn primary" data-nav="settings">${icon('sliders', 16)} Set up edge host</button>`}</div>
     </div>
 
     <section class="panel">
@@ -309,10 +311,10 @@ function renderDashboard() {
     </div>
 
     <div class="cards">
-      <div class="stat"><div class="label">${icon('server', 15)} Servers</div><div class="value">${enabled}<span class="faint" style="font-size:14px"> / ${S.nodes.length}</span></div><div class="hint">enabled / total</div></div>
-      <div class="stat"><div class="label">${icon('users', 15)} Users</div><div class="value">${S.users.filter((u) => u.enabled).length}<span class="faint" style="font-size:14px"> / ${S.users.length}</span></div><div class="hint">personal subscriptions</div></div>
-      <div class="stat"><div class="label">${icon('globe', 15)} IPs & proxies</div><div class="value">${S.ipPools.reduce((n, p) => n + p.addresses.length, 0)}<span class="faint" style="font-size:14px"> IPs</span></div><div class="hint">${S.upstreams.length} proxy IPs · ${S.domains.length} domains</div></div>
-      <div class="stat"><div class="label">${icon('zap', 15)} Published</div><div class="value">${app.META.routeCount || 0}</div><div class="hint">${app.META.subCount || 0} subscriptions</div></div>
+      <div class="stat stat-cyan"><div class="label">${icon('server', 15)} Servers</div><div class="value">${enabled}<span class="faint" style="font-size:14px"> / ${S.nodes.length}</span></div><div class="hint">enabled / total</div></div>
+      <div class="stat stat-violet"><div class="label">${icon('users', 15)} Users</div><div class="value">${S.users.filter((u) => u.enabled).length}<span class="faint" style="font-size:14px"> / ${S.users.length}</span></div><div class="hint">personal subscriptions</div></div>
+      <div class="stat stat-mint"><div class="label">${icon('globe', 15)} IPs & proxies</div><div class="value">${S.ipPools.reduce((n, p) => n + p.addresses.length, 0)}<span class="faint" style="font-size:14px"> IPs</span></div><div class="hint">${S.upstreams.length} proxy IPs · ${S.domains.length} domains</div></div>
+      <div class="stat stat-amber"><div class="label">${icon('zap', 15)} Published</div><div class="value">${app.META.routeCount || 0}</div><div class="hint">${app.META.subCount || 0} subscriptions</div></div>
     </div>
 
     <div class="panel">
@@ -871,14 +873,14 @@ function renderAudit() {
 }
 
 function renderLogin(error = '') {
-  document.title = 'Northline Studio';
+  document.title = 'CVS Control';
   root.className = '';
   root.innerHTML = `
     <div class="login-wrap">
       <main class="login-card">
-        <div class="login-mark"><span class="login-letter">N</span></div>
-        <h1>Northline Studio</h1>
-        <p>Studio workspace. Sign in to continue.</p>
+        <div class="login-mark"><span class="login-letter">C</span></div>
+        <h1>CVS Control</h1>
+        <p>Private network workspace. Sign in to continue.</p>
         <form data-form="login">
           <label class="field"><span>Password</span><input type="password" name="password" autocomplete="current-password" required autofocus></label>
           <div class="form-actions"><button class="btn primary" type="submit" style="width:100%">Sign in</button></div>
@@ -1134,7 +1136,7 @@ async function handleForm(form) {
     app.S.settings = {
       ...app.S.settings,
       edgeHost: newHost,
-      panelTitle: String(fd.get('panelTitle') || '').trim() || 'Northline Studio',
+      panelTitle: String(fd.get('panelTitle') || '').trim() || 'CVS',
       defaultFingerprint: String(fd.get('defaultFingerprint') || 'chrome'),
       defaultAlpn: parseList(fd.get('defaultAlpn')),
       defaultEarlyData: Number(fd.get('defaultEarlyData')) || 0,

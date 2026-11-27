@@ -10,3 +10,8 @@ test('installer templates retain every generated Worker-name placeholder', () =>
   assert.match(text('../apps/dns/wrangler.toml.example'), /^name = "__DNS_NAME__"$/m);
   assert.match(text('../apps/sessions/wrangler.toml.example'), /^name = "__HUB_NAME__"$/m);
 });
+
+test('edge and panel templates use the CVS KV binding', () => {
+  assert.match(text('../apps/edge/wrangler.toml.example'), /binding = "CVS_KV"/);
+  assert.match(text('../apps/panel/wrangler.toml.example'), /binding = "CVS_KV"/);
+});

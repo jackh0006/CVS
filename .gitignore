@@ -5,7 +5,9 @@ apps/panel/wrangler.generated.toml
 apps/panel/wrangler.panel*.toml
 apps/dns/wrangler.generated.toml
 apps/sessions/wrangler.generated.toml
+.cvs-install.json
 .cv-install.json
+cvs-secrets.txt
 cv-secrets.txt
 .DS_Store
 *.log

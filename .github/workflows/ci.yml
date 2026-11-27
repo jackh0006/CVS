@@ -34,8 +34,8 @@ jobs:
       - name: Bundle the edge Worker
         run: |
           sed \
-            -e 's|__EDGE_NAME__|cv-edge-ci|' \
-            -e 's|__HUB_NAME__|cv-sessions-ci|' \
+            -e 's|__EDGE_NAME__|cvs-edge-ci|' \
+            -e 's|__HUB_NAME__|cvs-sessions-ci|' \
             -e 's|__KV_ID__|00000000000000000000000000000000|' \
             apps/edge/wrangler.toml.example > apps/edge/wrangler.ci.toml
           npx --yes wrangler@4.70.0 deploy --dry-run --config apps/edge/wrangler.ci.toml
@@ -43,24 +43,24 @@ jobs:
       - name: Bundle the panel Worker
         run: |
           sed \
-            -e 's|__PANEL_NAME__|cv-panel-ci|' \
-            -e 's|__HUB_NAME__|cv-sessions-ci|' \
+            -e 's|__PANEL_NAME__|cvs-panel-ci|' \
+            -e 's|__HUB_NAME__|cvs-sessions-ci|' \
             -e 's|__KV_ID__|00000000000000000000000000000000|' \
             -e 's|__DNS_URL__|https://dns.example.com/api/resolve|' \
             -e 's|__PANEL_PATH__|/c-ci|' \
-            -e 's|__EDGE_HOST__|cv-edge-ci.example.workers.dev|' \
+            -e 's|__EDGE_HOST__|cvs-edge-ci.example.workers.dev|' \
             apps/panel/wrangler.toml.example > apps/panel/wrangler.ci.toml
           npx --yes wrangler@4.70.0 deploy --dry-run --config apps/panel/wrangler.ci.toml
 
       - name: Bundle the DNS Worker
         run: |
-          sed -e 's|__DNS_NAME__|cv-dns-ci|' \
+          sed -e 's|__DNS_NAME__|cvs-dns-ci|' \
             apps/dns/wrangler.toml.example > apps/dns/wrangler.ci.toml
           npx --yes wrangler@4.70.0 deploy --dry-run --config apps/dns/wrangler.ci.toml
 
       - name: Bundle the session hub
         run: |
-          sed -e 's|__HUB_NAME__|cv-sessions-ci|' \
+          sed -e 's|__HUB_NAME__|cvs-sessions-ci|' \
             apps/sessions/wrangler.toml.example > apps/sessions/wrangler.ci.toml
           npx --yes wrangler@4.70.0 deploy --dry-run --config apps/sessions/wrangler.ci.toml
 

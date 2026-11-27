@@ -2,6 +2,12 @@
 
 All notable changes are documented here.
 
+## 1.6.1 — 2026-11-27
+
+- Renamed the project and default installation identity to CVS.
+- Added a refreshed, responsive CVS Control interface with an upgraded visual system, accessible focus states, local-only motion effects, and light/dark themes.
+- New installations use CVS Worker and KV names; updater support remains for existing installations and their data.
+
 ## 1.6.0 — 2026-11-27
 
 - Added dedicated DoH Worker, strongly consistent live-session hub, and forced session removal.

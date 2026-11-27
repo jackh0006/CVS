@@ -6,7 +6,7 @@
 bash install.sh
 ```
 
-Reuses `CV_KV`, the edge worker name, the panel worker name, and the panel path from `.cv-install.json`. A normal update preserves panel credentials and data. Use `--reset-password` only when you intentionally want to rotate the password. Do not delete the KV namespace unless you intentionally want a destructive fresh install.
+Reuses `CVS_KV`, the edge worker name, the panel worker name, and the panel path from `.cvs-install.json`. A normal update preserves panel credentials and data. Use `--reset-password` only when you intentionally want to rotate the password. Do not delete the KV namespace unless you intentionally want a destructive fresh install.
 
 ## Deploy a change
 
@@ -60,7 +60,7 @@ Secrets (`PANEL_PASSWORD`, `SESSION_SECRET`) are not in the backup; re-set them 
 | `1016` / `1003` / `525` | SNI/Host mismatch. Set SNI to the hostname Cloudflare serves. |
 | `proxy request failed` | Destination is on Cloudflare ranges. Configure a tested Raw ProxyIP fallback, NAT64 prefix, or a real SOCKS5/HTTP relay. |
 | Subscription 404 | Wrong token, user disabled/expired, or not published. |
-| Panel 404 | Wrong secret path. Read `PANEL_PATH` from `wrangler.generated.toml` or `.cv-install.json`. |
+| Panel 404 | Wrong secret path. Read `PANEL_PATH` from `wrangler.generated.toml` or `.cvs-install.json`. |
 | Panel login 500 | Secrets missing. Re-run the installer or `wrangler secret put`. |
 | `non-interactive environment` | Wrangler cannot prompt for OAuth. Create a token at <https://dash.cloudflare.com/profile/api-tokens> with Workers Scripts:Edit, Workers KV Storage:Edit, and Account Settings:Read, then `export CLOUDFLARE_API_TOKEN=...` and rerun. v1.0.2 also accepts a hidden token prompt. |
 | `More than one account available` | Set `CLOUDFLARE_ACCOUNT_ID` and rerun. |
@@ -78,9 +78,9 @@ Secrets (`PANEL_PASSWORD`, `SESSION_SECRET`) are not in the backup; re-set them 
 ## Uninstall
 
 1. Delete both Workers in the Cloudflare dashboard.
-2. Delete the `CV_KV` namespace.
+2. Delete the `CVS_KV` namespace.
 3. Remove the custom domain / DNS records.
-4. Delete `.cv-install.json` and `wrangler.generated.toml` files locally.
+4. Delete `.cvs-install.json` and `wrangler.generated.toml` files locally.
 
 ## Incident checklist
 

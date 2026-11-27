@@ -5,7 +5,7 @@ compatibility_flags = ["nodejs_compat"]
 workers_dev = true
 
 kv_namespaces = [
-  { binding = "CV_KV", id = "__KV_ID__" }
+  { binding = "CVS_KV", id = "__KV_ID__" }
 ]
 
 [[services]]

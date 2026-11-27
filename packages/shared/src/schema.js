@@ -24,8 +24,8 @@ export const DEFAULT_COVER_HTML = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Northline Studio — design & engineering</title>
-<meta name="description" content="Northline Studio is an independent design and engineering practice.">
+<title>CVS Studio — design & engineering</title>
+<meta name="description" content="CVS Studio is an independent design and engineering practice.">
 <style>
 :root{color-scheme:light dark;--bg:#f7f7f5;--fg:#141414;--muted:#666;--line:#e3e3df;--card:#fff;--accent:#1f4fbf}
 @media (prefers-color-scheme:dark){:root{--bg:#0e0f10;--fg:#eceff3;--muted:#9aa3ad;--line:#24282d;--card:#15181b;--accent:#7aa2ff}}
@@ -45,7 +45,7 @@ footer{max-width:1040px;margin:0 auto;padding:34px 24px;border-top:1px solid var
 </style>
 </head>
 <body>
-<header><div class="logo">Northline<span>.</span></div><nav><a href="#work">Work</a><a href="#about">About</a><a href="#contact">Contact</a></nav></header>
+<header><div class="logo">CVS<span>.</span></div><nav><a href="#work">Work</a><a href="#about">About</a><a href="#contact">Contact</a></nav></header>
 <main>
   <section class="hero">
     <div class="eyebrow">Independent studio · est. 2019</div>
@@ -59,7 +59,7 @@ footer{max-width:1040px;margin:0 auto;padding:34px 24px;border-top:1px solid var
     <div class="card"><h3>Advisory</h3><p>Short engagements for teams that need a second pair of eyes.</p></div>
   </section>
 </main>
-<footer><span>© <span id="y"></span> Northline Studio</span><span>hello@example.com</span></footer>
+<footer><span>© <span id="y"></span> CVS Studio</span><span>hello@example.com</span></footer>
 <script>document.getElementById('y').textContent=new Date().getFullYear()</script>
 </body>
 </html>`;
@@ -90,7 +90,7 @@ export function newId(prefix = 'id') {
 
 export function defaultSettings(env = {}) {
   return {
-    panelTitle: 'Northline Studio',
+    panelTitle: 'CVS',
     edgeHost: typeof env.EDGE_HOST === 'string' ? env.EDGE_HOST : '',
     defaultFingerprint: 'chrome',
     defaultAlpn: ['http/1.1'],
@@ -254,7 +254,17 @@ export function normalizeState(input, env = {}) {
     username: typeof chain.username === 'string' ? chain.username : '',
     password: typeof chain.password === 'string' ? chain.password : ''
   };
+  settings.panelTitle = typeof settings.panelTitle === 'string' && settings.panelTitle.trim()
+    ? settings.panelTitle.trim()
+    : base.settings.panelTitle;
+  // Upgrade the former default identity without touching other panel settings.
+  if (settings.panelTitle === 'Northline Studio') settings.panelTitle = base.settings.panelTitle;
   settings.coverHtml = typeof settings.coverHtml === 'string' ? settings.coverHtml : DEFAULT_COVER_HTML;
+  if (settings.coverHtml.includes('Northline Studio') || settings.coverHtml.includes('Northline<span>.</span>')) {
+    settings.coverHtml = settings.coverHtml
+      .replaceAll('Northline Studio', 'CVS Studio')
+      .replaceAll('Northline<span>.</span>', 'CVS<span>.</span>');
+  }
   settings.notFoundHtml = typeof settings.notFoundHtml === 'string' ? settings.notFoundHtml : DEFAULT_404_HTML;
 
   return {
@@ -331,7 +341,7 @@ export function validateState(input, env = {}) {
     err(errors, 'settings.edgeHost', 'Set the edge host in Settings, or give every workers.dev node an explicit address value.');
   }
   if (state.settings.edgeHost && !isValidHostname(state.settings.edgeHost)) {
-    err(errors, 'settings.edgeHost', 'Edge host must be a valid hostname (for example cv-edge.example.workers.dev).');
+    err(errors, 'settings.edgeHost', 'Edge host must be a valid hostname (for example cvs-edge.example.workers.dev).');
   }
   if (!Number.isInteger(state.settings.maxHeaderBytes) || state.settings.maxHeaderBytes < 1024 || state.settings.maxHeaderBytes > 16384) {
     err(errors, 'settings.maxHeaderBytes', 'Max header bytes must be between 1024 and 16384.');

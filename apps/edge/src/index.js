@@ -198,7 +198,7 @@ export default {
       const format = (url.searchParams.get('format') || '').toLowerCase();
       const payload = subscriptionBody(sub, format);
       const downloadHeaders = format === 'xray'
-        ? { 'content-disposition': 'attachment; filename="northline-android-xray.json"' }
+        ? { 'content-disposition': 'attachment; filename="cvs-android-xray.json"' }
         : {};
       return new Response(payload.body, {
         status: 200,

@@ -43,7 +43,7 @@ function normalizePanelPath(value) {
 
 async function panelPath(env) {
   let stored = '';
-  try { stored = await env.CV_KV.get('panel:path'); } catch {}
+  try { stored = await env.CVS_KV.get('panel:path'); } catch {}
   return normalizePanelPath(stored) || normalizePanelPath(env.PANEL_PATH) || '/console';
 }
 
@@ -66,7 +66,7 @@ async function derivePassword(password, salt, iterations) {
 }
 
 async function loadAuth(env) {
-  try { return await env.CV_KV.get('panel:auth', 'json'); } catch { return null; }
+  try { return await env.CVS_KV.get('panel:auth', 'json'); } catch { return null; }
 }
 
 async function verifyPassword(env, password) {
@@ -94,7 +94,7 @@ async function storePassword(env, password) {
     version: toBase64Url(crypto.getRandomValues(new Uint8Array(9))),
     updatedAt: nowIso()
   };
-  await env.CV_KV.put('panel:auth', JSON.stringify(auth));
+  await env.CVS_KV.put('panel:auth', JSON.stringify(auth));
   return auth;
 }
 
@@ -149,9 +149,9 @@ function clientIp(request) {
 
 async function rateLimited(env, request) {
   const key = `panel:rl:${clientIp(request)}`;
-  const current = Number(await env.CV_KV.get(key)) || 0;
+  const current = Number(await env.CVS_KV.get(key)) || 0;
   if (current >= 10) return true;
-  await env.CV_KV.put(key, String(current + 1), { expirationTtl: 300 });
+  await env.CVS_KV.put(key, String(current + 1), { expirationTtl: 300 });
   return false;
 }
 
@@ -168,7 +168,7 @@ async function requireAuth(request, env) {
 }
 
 async function loadState(env) {
-  const stored = await env.CV_KV.get('panel:state', 'json');
+  const stored = await env.CVS_KV.get('panel:state', 'json');
   if (stored && typeof stored === 'object') {
     const state = normalizeState(stored, env);
     if (!state.settings.edgeHost && env.EDGE_HOST) state.settings.edgeHost = env.EDGE_HOST;
@@ -176,7 +176,7 @@ async function loadState(env) {
   }
   const state = normalizeState(defaultState(env), env);
   if (!state.settings.edgeHost && env.EDGE_HOST) state.settings.edgeHost = env.EDGE_HOST;
-  await env.CV_KV.put('panel:state', JSON.stringify(state));
+  await env.CVS_KV.put('panel:state', JSON.stringify(state));
   return state;
 }
 
@@ -188,12 +188,12 @@ async function saveState(env, next, expectedRev, action, detail) {
   next.rev = current.rev + 1;
   next.updatedAt = nowIso();
   addAudit(next, 'owner', action, detail);
-  await env.CV_KV.put('panel:state', JSON.stringify(next));
+  await env.CVS_KV.put('panel:state', JSON.stringify(next));
   return { state: next };
 }
 
 async function meta(env, state) {
-  const edge = await env.CV_KV.get('edge:config', 'json');
+  const edge = await env.CVS_KV.get('edge:config', 'json');
   return {
     edgeHost: state.settings.edgeHost || '',
     panelPath: await panelPath(env),
@@ -247,7 +247,7 @@ async function handleApi(request, env, sub, url) {
   if (sub === 'health') {
     return json({
       ok: true,
-      configured: Boolean(env.CV_KV && env.PANEL_PASSWORD && env.SESSION_SECRET),
+      configured: Boolean(env.CVS_KV && env.PANEL_PASSWORD && env.SESSION_SECRET),
       time: nowIso()
     });
   }
@@ -264,7 +264,7 @@ async function handleApi(request, env, sub, url) {
     if (!(await verifyPassword(env, body.password || ''))) {
       return json({ error: 'Incorrect password.' }, 401);
     }
-    await env.CV_KV.delete(`panel:rl:${clientIp(request)}`).catch(() => {});
+    await env.CVS_KV.delete(`panel:rl:${clientIp(request)}`).catch(() => {});
     if (!env.SESSION_SECRET) return json({ error: 'SESSION_SECRET is not configured.' }, 500);
     const token = await issueSession(env.SESSION_SECRET, 12, auth?.version || '0');
     return json({ ok: true }, 200, {
@@ -306,7 +306,7 @@ async function handleApi(request, env, sub, url) {
       return json({ error: 'Path must start with /, contain no spaces, and must not be reserved.' }, 400);
     }
     const oldBase = await panelPath(env);
-    await env.CV_KV.put('panel:path', next);
+    await env.CVS_KV.put('panel:path', next);
     return json({ ok: true, path: next, relogin: true }, 200, {
       'set-cookie': clearCookie(COOKIE, oldBase, url.protocol === 'https:')
     });
@@ -386,7 +386,7 @@ async function handleApi(request, env, sub, url) {
     const config = buildEdgeConfig(validation.state);
     // saveState() increments rev after this write, so publish the next revision.
     config.rev = validation.state.rev + 1;
-    await env.CV_KV.put('edge:config', JSON.stringify(config));
+    await env.CVS_KV.put('edge:config', JSON.stringify(config));
     validation.state.lastPublishedAt = config.publishedAt;
     const result = await saveState(env, validation.state, validation.state.rev, 'publish', `Published ${Object.keys(config.routes).length} route(s).`);
     if (result.conflict) return json({ error: 'State changed while publishing. Try again.', state: result.state }, 409);
@@ -425,7 +425,7 @@ async function handleApi(request, env, sub, url) {
       headers: {
         ...BASE_HEADERS,
         'content-type': 'application/json; charset=utf-8',
-        'content-disposition': 'attachment; filename="northline-backup.json"'
+        'content-disposition': 'attachment; filename="cvs-backup.json"'
       }
     });
   }

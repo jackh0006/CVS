@@ -1,14 +1,14 @@
-# CV
+# CVS
 
-[![CI](https://github.com/jackh0006/CV/actions/workflows/ci.yml/badge.svg)](https://github.com/jackh0006/CV/actions/workflows/ci.yml)
+[![CI](https://github.com/jackh0006/CVS/actions/workflows/ci.yml/badge.svg)](https://github.com/jackh0006/CVS/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-6ea8fe.svg)](LICENSE)
 [![Node 20+](https://img.shields.io/badge/node-20%2B-34d399.svg)](https://nodejs.org/)
 [![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers-f59e0b.svg)](https://workers.cloudflare.com/)
 
-**CV (Cloud Veil)** is a private **VLESS-over-Cloudflare-Workers** relay with a hidden control panel and a one-command installer. No VPS, no database server, no build step for the panel.
+**CVS** is a private **VLESS-over-Cloudflare-Workers** relay with a secure control panel and a one-command installer. No VPS, no database server, no build step for the panel.
 
 <p align="center">
-  <img src="docs/assets/architecture.svg" alt="CV architecture: clients → Cloudflare edge → cv-edge Worker → destination; panel controls KV" width="100%">
+  <img src="docs/assets/architecture.svg" alt="CVS architecture: clients → Cloudflare edge → cvs-edge Worker → destination; panel controls KV" width="100%">
 </p>
 
 The panel is the **control plane**. The edge Worker is the **data plane**. They share one KV namespace, so publishing a node does not redeploy the edge.
@@ -18,8 +18,8 @@ The panel is the **control plane**. The edge Worker is the **data plane**. They 
 ## Taste it in 60 seconds
 
 ```bash
-git clone https://github.com/jackh0006/CV.git
-cd CV
+git clone https://github.com/jackh0006/CVS.git
+cd CVS
 npx wrangler@4.70.0 login
 bash install.sh
 ```
@@ -27,7 +27,7 @@ bash install.sh
 Already have the folder? Skip the clone:
 
 ```bash
-cd /home/mhh06/CV
+cd /home/mhh06/CVS
 git fetch --tags
 git pull
 npx wrangler@4.70.0 login
@@ -40,13 +40,13 @@ The installer creates the KV namespace, deploys the edge, panel, DNS Worker, and
 
 ```
 Panel
-  https://cv-panel-8f3a1c.<your-subdomain>.workers.dev/c-4d9e2a7b1c8f6305/
+  https://cvs-panel-8f3a1c.<your-subdomain>.workers.dev/c-4d9e2a7b1c8f6305/
 
 Password
   <generated>
 
 Edge host
-  cv-edge-2b7c9d.<your-subdomain>.workers.dev
+  cvs-edge-2b7c9d.<your-subdomain>.workers.dev
 ```
 
 Then:
@@ -191,16 +191,16 @@ node scripts/install.mjs
 Windows also has `install.cmd` and `install.ps1`. The installer pins **Wrangler 4.70.0** because it still supports Node 20. On Node 22+, you can use a newer release:
 
 ```bash
-CV_WRANGLER_VERSION=latest node scripts/install.mjs
+CVS_WRANGLER_VERSION=latest node scripts/install.mjs
 ```
 
-The installer first **detects what already exists** — from `.cv-install.json`, your Cloudflare account (`cv-panel-*`, `cv-edge-*`), and a live health check — then offers the right choices:
+The installer first **detects what already exists** — from `.cvs-install.json`, your Cloudflare account (`cvs-panel-*`, `cvs-edge-*`), and a live health check — then offers the right choices:
 
 1. **Update** the existing panel and edge, keeping data and the panel password *(recommended when both are healthy)*.
 2. Keep the panel, create a **new edge**, and point the panel at it *(recommended when the edge is unhealthy)*.
 3. Keep everything and **add a second panel** (same KV/data).
 4. **Replace the panel**: deploy a new one first, then delete the old panel(s); edge/data kept *(recommended when the panel is unhealthy)*.
-5. **Fresh install**: new KV and new Workers; old `cv-*` Workers are deleted after confirmation.
+5. **Fresh install**: new KV and new Workers; old `cvs-*` Workers are deleted after confirmation.
 6. Cancel.
 
 On a first run it just installs. Example output:
@@ -209,13 +209,13 @@ On a first run it just installs. Example output:
 Installation complete.
 
 Panel
-  https://cv-panel-1a2b3c.username.workers.dev/c-9f8e7d6c5b4a3210/
+  https://cvs-panel-1a2b3c.username.workers.dev/c-9f8e7d6c5b4a3210/
 
 Password (new)
   Xk7Qm2Np9Rt4Vw8Y
 
 Edge host
-  cv-edge-9c8b7a.username.workers.dev
+  cvs-edge-9c8b7a.username.workers.dev
 ```
 
 If Cloudflare is not logged in, the installer opens `wrangler login`. For automation, set `CLOUDFLARE_API_TOKEN` with **Workers Scripts:Edit**, **Workers KV Storage:Edit**, and **Account Settings:Read** permissions.
@@ -377,7 +377,7 @@ What you cannot borrow:
 - **Arbitrary inbound ports**.
 - Access to **Cloudflare-hosted** destinations without an upstream relay.
 
-If you need those, you need a VPS or a different provider. CV is honest about the tradeoff instead of promising "unlimited 4K".
+If you need those, you need a VPS or a different provider. CVS is honest about the tradeoff instead of promising "unlimited 4K".
 
 ---
 
@@ -408,7 +408,7 @@ The panel never logs destinations or payloads. The edge has no logging.
 
 ```bash
 # 1. Create a KV namespace and copy its id
-npx wrangler@4.70.0 kv namespace create CV_KV
+npx wrangler@4.70.0 kv namespace create CVS_KV
 
 # 2. Create configs from the examples
 cp apps/edge/wrangler.toml.example apps/edge/wrangler.generated.toml
@@ -463,7 +463,7 @@ SESSION_SECRET=replace-with-64-hex-characters
 
 Then open `http://127.0.0.1:8787/<panel-path>/`.
 
-The panel and edge can share local KV state with `--persist-to /tmp/cv-state`.
+The panel and edge can share local KV state with `--persist-to /tmp/cvs-state`.
 
 ---
 

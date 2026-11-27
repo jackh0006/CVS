@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="560" viewBox="0 0 1200 560" role="img" aria-labelledby="title desc">
-  <title id="title">CV architecture</title>
-  <desc id="desc">Clients connect over TLS 1.3 and WebSocket to Cloudflare, then to the cv-edge Worker, which relays TCP to a destination. A hidden panel publishes configuration to KV for the edge.</desc>
+  <title id="title">CVS architecture</title>
+  <desc id="desc">Clients connect over TLS 1.3 and WebSocket to Cloudflare, then to the cvs-edge Worker, which relays TCP to a destination. A control panel publishes configuration to KV for the edge.</desc>
   <rect width="1200" height="560" fill="#f6f8fc"/>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
@@ -23,7 +23,7 @@
     </style>
   </defs>
 
-  <text x="48" y="48" class="kicker">CV / CLOUD VEIL</text>
+  <text x="48" y="48" class="kicker">CVS / CLOUDFLARE VLESS STUDIO</text>
   <text x="48" y="72" class="label" style="font-size:22px">Private VLESS over Cloudflare Workers</text>
 
   <!-- Clients -->
@@ -50,7 +50,7 @@
 
   <!-- Worker -->
   <rect x="660" y="108" width="250" height="232" rx="14" class="box"/>
-  <text x="682" y="140" class="label">cv-edge Worker</text>
+  <text x="682" y="140" class="label">cvs-edge Worker</text>
   <text x="682" y="170" class="small">VLESS header parser</text>
   <text x="682" y="192" class="small">UUID + secret path auth</text>
   <text x="682" y="214" class="small">port / SSRF / CF policy</text>
@@ -76,7 +76,7 @@
 
   <!-- Panel + KV -->
   <rect x="330" y="404" width="300" height="104" rx="14" class="box"/>
-  <text x="352" y="434" class="label">cv-panel</text>
+  <text x="352" y="434" class="label">cvs-panel</text>
   <text x="352" y="458" class="small">hidden path · password · HMAC session</text>
   <text x="352" y="480" class="tiny">nodes · users · ECH · cover · publish</text>
 

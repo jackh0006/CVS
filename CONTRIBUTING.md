@@ -12,4 +12,4 @@ Changes to client formats must include or update tests. Changes to panel setting
 
 ## Security and compatibility
 
-Never commit generated Wrangler files, `.cv-install.json`, panel URLs, passwords, UUIDs, tokens, or live subscription links. Keep claims in documentation aligned with the threat model and Cloudflare platform limits.
+Never commit generated Wrangler files, `.cvs-install.json`, panel URLs, passwords, UUIDs, tokens, or live subscription links. Keep claims in documentation aligned with the threat model and Cloudflare platform limits.

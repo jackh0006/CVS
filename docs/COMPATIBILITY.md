@@ -22,7 +22,7 @@
 | Mux | unsupported | unsupported | disabled | disabled | disabled | disabled |
 | UDP | no | no | no | no | no | no |
 
-**Important:** CV does not implement Xray's smux. Do not enable mux; generated configs set `multiplex: false` / `mux` off. If a client enables mux, the server will treat the multiplexed stream as a normal TCP destination and the connection will fail.
+**Important:** CVS does not implement Xray's smux. Do not enable mux; generated configs set `multiplex: false` / `mux` off. If a client enables mux, the server will treat the multiplexed stream as a normal TCP destination and the connection will fail.
 
 Early data uses the `Sec-WebSocket-Protocol` header (Xray's `base64.RawURLEncoding`). The edge decodes it before the first frame. If a client sends no early data, the normal first-frame path is used.
 

@@ -252,7 +252,7 @@ export function buildClashConfig(nodes, state) {
     })
   ] : [];
   return [
-    '# CV subscription — Fragment (if enabled) must be set in the client UI.',
+    '# CVS subscription — Fragment (if enabled) must be set in the client UI.',
     'mixed-port: 7890',
     `allow-lan: ${Boolean(state.settings.allowLan)}`,
     `ipv6: ${state.settings.ipv6 !== false}`,
@@ -428,7 +428,7 @@ export function resolveUpstream(state, node) {
 }
 
 /**
- * The object written to CV_KV as "edge:config".
+ * The object written to CVS_KV as "edge:config".
  */
 export function buildEdgeConfig(state, at = Date.now()) {
   const routes = {};

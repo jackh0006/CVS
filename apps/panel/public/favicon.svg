@@ -1,4 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="7" fill="#0b0f14"/>
-  <text x="16" y="23" text-anchor="middle" font-family="system-ui,Segoe UI,Roboto,Arial,sans-serif" font-size="19" font-weight="700" fill="#e8eef7">N</text>
+  <defs><linearGradient id="g" x1="2" y1="2" x2="30" y2="30"><stop stop-color="#7dd3fc"/><stop offset="1" stop-color="#8b5cf6"/></linearGradient></defs>
+  <rect width="32" height="32" rx="9" fill="#09111f"/>
+  <path d="M23.8 8.8A10.5 10.5 0 1 0 23.8 23" fill="none" stroke="url(#g)" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="23" cy="23" r="2.5" fill="#a78bfa"/>
 </svg>

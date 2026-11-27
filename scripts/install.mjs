@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * CV installer.
+ * CVS installer.
  *
  * Creates one KV namespace, deploys the edge Worker, deploys the hidden panel,
  * sets the panel password + session secret, and prints the panel URL.
@@ -30,7 +30,8 @@ for (const stream of [process.stdout, process.stderr]) {
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const EDGE_DIR = join(ROOT, 'apps', 'edge');
 const PANEL_DIR = join(ROOT, 'apps', 'panel');
-const INSTALL_FILE = join(ROOT, '.cv-install.json');
+const INSTALL_FILE = join(ROOT, '.cvs-install.json');
+const LEGACY_INSTALL_FILE = join(ROOT, '.cv-install.json');
 const EDGE_CONFIG = join(EDGE_DIR, 'wrangler.generated.toml');
 const PANEL_CONFIG = join(PANEL_DIR, 'wrangler.generated.toml');
 
@@ -112,7 +113,7 @@ function parseArgs(argv) {
 }
 
 function help() {
-  say(`CV installer
+  say(`CVS installer
 
 Usage:
   node scripts/install.mjs [options]
@@ -122,11 +123,11 @@ Options:
   --reset-password       With an existing panel, reset its password
   --mode <mode>          update | new-edge | new-panel | replace-panel | fresh
   --account-id <id>      Select a specific Cloudflare account
-  --kv-id <id>           Reuse an existing CV_KV namespace id
+  --kv-id <id>           Reuse an existing CVS_KV namespace id
   --edge-name <name>     Edge Worker name (otherwise generated)
   --panel-name <name>    Panel Worker name (otherwise generated)
   --panel-path <path>    Secret panel path, e.g. /c-abc123 (otherwise generated)
-  --save-secrets         Write the generated password to cv-secrets.txt (0600)
+  --save-secrets         Write the generated password to cvs-secrets.txt (0600)
   --yes, -y              Accept the smart default (non-interactive)
   --dry-run              Print the plan without creating or deploying anything
   --no-browser           Do not open the Cloudflare token page automatically
@@ -149,8 +150,8 @@ Cloudflare authorization:
 Environment:
   CLOUDFLARE_API_TOKEN   Scoped API token (recommended for scripts/CI)
   CLOUDFLARE_ACCOUNT_ID  Select a specific account
-  CV_WRANGLER            Path to a specific wrangler binary
-  CV_WRANGLER_VERSION    Override the pinned Wrangler version
+  CVS_WRANGLER           Path to a specific wrangler binary
+  CVS_WRANGLER_VERSION   Override the pinned Wrangler version
 `);
 }
 
@@ -192,7 +193,7 @@ function tokenHelp() {
   say('       Zone → Zone → Read');
   say('');
   say(`  Token page: ${C.cyan}${TOKEN_URL}${C.reset}`);
-  say(`  ${C.dim}Disable auto-open with --no-browser or CV_NO_BROWSER=1.${C.reset}`);
+  say(`  ${C.dim}Disable auto-open with --no-browser or CVS_NO_BROWSER=1.${C.reset}`);
   say('');
 }
 
@@ -288,15 +289,15 @@ async function requestToken() {
 }
 
 function findWrangler() {
-  const configured = process.env.CV_WRANGLER;
+  const configured = process.env.CVS_WRANGLER;
   if (configured) return { cmd: configured, prefix: [] };
   const local = process.platform === 'win32'
     ? join(ROOT, 'node_modules', '.bin', 'wrangler.cmd')
     : join(ROOT, 'node_modules', '.bin', 'wrangler');
   if (existsSync(local)) return { cmd: local, prefix: [] };
   // Pinned to the newest line that still supports Node 20. Override with
-  // CV_WRANGLER_VERSION if you keep Node 22+ and want a newer release.
-  const version = process.env.CV_WRANGLER_VERSION || '4.70.0';
+  // CVS_WRANGLER_VERSION lets advanced users choose a newer Wrangler release.
+  const version = process.env.CVS_WRANGLER_VERSION || '4.70.0';
   return {
     cmd: process.platform === 'win32' ? 'npx.cmd' : 'npx',
     prefix: ['--yes', `wrangler@${version}`]
@@ -314,7 +315,7 @@ function commandExists(command) {
 }
 
 function openBrowser(url) {
-  if (noBrowser || process.env.CV_NO_BROWSER) return false;
+  if (noBrowser || process.env.CVS_NO_BROWSER) return false;
   if (!process.stdin.isTTY) return false;
 
   const candidates = [];
@@ -427,9 +428,9 @@ async function ensureKv(desiredId) {
   const list = await runWithTokenRetry(['kv', 'namespace', 'list']);
   if (list.status === 0) {
     const namespaces = parseJson(list.stdout) || [];
-    const existing = namespaces.find((n) => n && n.title === 'CV_KV');
+    const existing = namespaces.find((n) => n && n.title === 'CVS_KV');
     if (existing && existing.id) {
-      ok(`Reusing KV namespace CV_KV (${existing.id})`);
+      ok(`Reusing KV namespace CVS_KV (${existing.id})`);
       return existing.id;
     }
   } else if (needsToken(list) || needsAccount(list)) {
@@ -437,20 +438,20 @@ async function ensureKv(desiredId) {
     return '';
   }
 
-  const created = await runWithTokenRetry(['kv', 'namespace', 'create', 'CV_KV']);
+  const created = await runWithTokenRetry(['kv', 'namespace', 'create', 'CVS_KV']);
   const output = created.stdout + created.stderr;
   const match = /id\s*=\s*"([^"]+)"/.exec(output) || /"id"\s*:\s*"([^"]+)"/.exec(output);
   if (match) {
-    ok(`Created KV namespace CV_KV (${match[1]})`);
+    ok(`Created KV namespace CVS_KV (${match[1]})`);
     return match[1];
   }
 
   // A simultaneous create can race; try listing once more.
   const retry = await runWithTokenRetry(['kv', 'namespace', 'list']);
   const namespaces = retry.status === 0 ? parseJson(retry.stdout) || [] : [];
-  const existing = namespaces.find((n) => n && n.title === 'CV_KV');
+  const existing = namespaces.find((n) => n && n.title === 'CVS_KV');
   if (existing && existing.id) {
-    ok(`Reusing KV namespace CV_KV (${existing.id})`);
+    ok(`Reusing KV namespace CVS_KV (${existing.id})`);
     return existing.id;
   }
 
@@ -554,7 +555,7 @@ async function kvGet(kvId, key) {
 }
 
 async function kvPut(kvId, key, value) {
-  const path = `/tmp/cv-kv-${process.pid}-${Date.now()}.json`;
+  const path = `/tmp/cvs-kv-${process.pid}-${Date.now()}.json`;
   writeFileSync(path, value);
   try {
     try { chmodSync(path, 0o600); } catch {}
@@ -621,8 +622,9 @@ function migrateInstall(raw) {
 }
 
 function loadInstall() {
-  if (!existsSync(INSTALL_FILE)) return migrateInstall({});
-  try { return migrateInstall(JSON.parse(readFileSync(INSTALL_FILE, 'utf8'))); } catch { return migrateInstall({}); }
+  const source = existsSync(INSTALL_FILE) ? INSTALL_FILE : (existsSync(LEGACY_INSTALL_FILE) ? LEGACY_INSTALL_FILE : '');
+  if (!source) return migrateInstall({});
+  try { return migrateInstall(JSON.parse(readFileSync(source, 'utf8'))); } catch { return migrateInstall({}); }
 }
 
 function saveInstall(reg) {
@@ -762,11 +764,11 @@ async function detectExisting(reg) {
   const workers = await listWorkers();
   const panelNames = [...new Set([
     ...(reg.panels || []).map((p) => p.name),
-    ...workers.filter((name) => name.startsWith('cv-panel-') || name.startsWith('northline-web-'))
+    ...workers.filter((name) => name.startsWith('cvs-panel-') || name.startsWith('cv-panel-') || name.startsWith('northline-web-'))
   ])];
   const edgeNames = [...new Set([
     ...(reg.edge?.name ? [reg.edge.name] : []),
-    ...workers.filter((name) => name.startsWith('cv-edge-') || name.startsWith('northline-app-'))
+    ...workers.filter((name) => name.startsWith('cvs-edge-') || name.startsWith('cv-edge-') || name.startsWith('northline-app-'))
   ])];
   const subdomain = reg.workersSubdomain || deriveSubdomain(reg.panels?.[0]?.url || reg.edge?.host || '');
   const panels = panelNames.map((name) => {
@@ -820,7 +822,7 @@ async function chooseMode(reg, detected, args) {
   say('  2) Keep the panel, create a NEW edge, and point the panel to it' + (auto === 'new-edge' ? `  ${C.green}(recommended)${C.reset}` : ''));
   say('  3) Keep everything and ADD a second panel (same data)');
   say('  4) Replace the panel: delete old panel(s), make a new one, keep edge/data' + (auto === 'replace-panel' ? `  ${C.green}(recommended)${C.reset}` : ''));
-  say('  5) Fresh install: new KV, delete old CV Workers (data lost)');
+  say('  5) Fresh install: new KV, delete old CVS Workers (data lost)');
   say('  6) Cancel');
   const defaultChoice = auto === 'update' ? 1 : auto === 'new-edge' ? 2 : 4;
   const answer = await promptLine(`Choose [1-6, default ${defaultChoice}]: `);
@@ -851,7 +853,7 @@ async function main() {
   const dryRun = args.flags.has('dry-run');
 
   say('');
-  say(`${C.bold}${C.blue}CV${C.reset} ${C.dim}— private VLESS-over-Workers relay + hidden panel${C.reset}`);
+  say(`${C.bold}${C.blue}CVS${C.reset} ${C.dim}— private VLESS-over-Workers relay + hidden panel${C.reset}`);
   say('');
 
   const reg = loadInstall();
@@ -910,7 +912,7 @@ async function main() {
   let kvId = args.values.kvId || (mode === 'fresh' ? '' : reg.kvId);
   if (!kvId) {
     step(4, 7, 'Preparing the KV namespace…');
-    kvId = mode === 'fresh' ? await createKv(`CV_KV_${randHex(4)}`) : await ensureKv();
+    kvId = mode === 'fresh' ? await createKv(`CVS_KV_${randHex(4)}`) : await ensureKv();
     if (!kvId) process.exit(1);
   } else {
     ok(`Using KV namespace ${kvId}`);
@@ -922,8 +924,8 @@ async function main() {
     if (!sameInstallation || !existsSync(file)) return '';
     return /^name = "([a-z0-9-]+)"$/m.exec(readFileSync(file, 'utf8'))?.[1] || '';
   };
-  hubName = previousName('sessions') || reg.hub?.name || `northline-hub-${kvId.slice(0, 8)}`;
-  const dnsName = previousName('dns') || reg.dns?.name || `northline-api-${kvId.slice(0, 8)}`;
+  hubName = previousName('sessions') || reg.hub?.name || `cvs-hub-${kvId.slice(0, 8)}`;
+  const dnsName = previousName('dns') || reg.dns?.name || `cvs-dns-${kvId.slice(0, 8)}`;
   for (const [app, replacements] of [['sessions', { __HUB_NAME__: hubName }], ['dns', { __DNS_NAME__: dnsName }]]) {
     const dir = join(ROOT, 'apps', app);
     const file = join(dir, 'wrangler.generated.toml');
@@ -943,16 +945,16 @@ async function main() {
 
   const newEdgeName = async (existing = []) => {
     for (let i = 0; i < 8; i++) {
-      const name = `northline-app-${randHex(4)}`;
+      const name = `cvs-edge-${randHex(4)}`;
       if (!existing.includes(name)) return name;
     }
-    return `northline-app-${randHex(5)}`;
+    return `cvs-edge-${randHex(5)}`;
   };
 
   if (mode === 'install' || mode === 'fresh') {
     if (mode === 'fresh') {
       if (!args.flags.has('yes')) {
-        const answer = await promptLine('Delete ALL existing Northline edge and panel Workers and create a fresh KV? Data will be lost. [y/N]: ');
+        const answer = await promptLine('Delete ALL existing CVS edge and panel Workers and create a fresh KV? Data will be lost. [y/N]: ');
         if (!/^y/i.test(answer)) process.exit(0);
       }
       for (const panel of detected.panels) {
@@ -980,7 +982,7 @@ async function main() {
     edge = { name: deployed.name, host: deployed.host };
     ok(`Edge: https://${edge.host}`);
 
-    const panelName = args.values.panelName || `northline-web-${randHex(4)}`;
+    const panelName = args.values.panelName || `cvs-panel-${randHex(4)}`;
     let panelPath = args.values.panelPath || `/work/${randHex(8)}`;
     if (!panelPath.startsWith('/')) panelPath = `/${panelPath}`;
     if (panelPath === '/' || !/^\/[A-Za-z0-9._~/-]+$/.test(panelPath)) { fail('Invalid panel path.'); process.exit(1); }
@@ -1010,7 +1012,7 @@ async function main() {
 
     step(6, 7, 'Updating the existing panel code…');
     if (!panels.length) {
-      const panelName = `northline-web-${randHex(4)}`;
+      const panelName = `cvs-panel-${randHex(4)}`;
       const panelPath = `/work/${randHex(8)}`;
       const panel = await deployPanel(panelName, panelPath, edge.host, kvId, { setSecrets: true, password });
       if (!panel.ok) process.exit(1);
@@ -1047,7 +1049,7 @@ async function main() {
     ok(`Edge: https://${edge.host}`);
 
     if (!panels.length) {
-      const panel = await deployPanel(`northline-web-${randHex(4)}`, `/work/${randHex(8)}`, edge.host, kvId, { setSecrets: true, password });
+      const panel = await deployPanel(`cvs-panel-${randHex(4)}`, `/work/${randHex(8)}`, edge.host, kvId, { setSecrets: true, password });
       if (!panel.ok) process.exit(1);
       panels = [panel];
       newPassword = true;
@@ -1066,7 +1068,7 @@ async function main() {
       fail('No edge found. Use --mode fresh or install first.');
       process.exit(1);
     }
-    const panelName = args.values.panelName || `northline-web-${randHex(4)}`;
+    const panelName = args.values.panelName || `cvs-panel-${randHex(4)}`;
     let panelPath = args.values.panelPath || `/work/${randHex(8)}`;
     if (!panelPath.startsWith('/')) panelPath = `/${panelPath}`;
     if (panelPath === '/' || !/^\/[A-Za-z0-9._~/-]+$/.test(panelPath)) { fail('Invalid panel path.'); process.exit(1); }
@@ -1084,7 +1086,7 @@ async function main() {
       const answer = await promptLine('Delete the existing panel Worker(s) and create a new one? [y/N]: ');
       if (!/^y/i.test(answer)) process.exit(0);
     }
-    const panelName = args.values.panelName || `northline-web-${randHex(4)}`;
+    const panelName = args.values.panelName || `cvs-panel-${randHex(4)}`;
     let panelPath = args.values.panelPath || `/work/${randHex(8)}`;
     if (!panelPath.startsWith('/')) panelPath = `/${panelPath}`;
     if (panelPath === '/' || !/^\/[A-Za-z0-9._~/-]+$/.test(panelPath)) { fail('Invalid panel path.'); process.exit(1); }
@@ -1111,7 +1113,7 @@ async function main() {
   ok(`Saved ${INSTALL_FILE}`);
 
   if (newPassword && args.flags.has('save-secrets')) {
-    const secretPath = join(ROOT, 'cv-secrets.txt');
+    const secretPath = join(ROOT, 'cvs-secrets.txt');
     writeFileSync(secretPath, `Panel: ${panelLink(panels[0])}\nPassword: ${password}\n`, { mode: 0o600 });
     try { chmodSync(secretPath, 0o600); } catch {}
     ok(`Password saved to ${secretPath}`);
