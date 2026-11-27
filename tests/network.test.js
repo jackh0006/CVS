@@ -42,7 +42,12 @@ test('network settings affect listeners, selectors, routes and credentials', () 
   Object.assign(state.settings, { allowLan: false, localDns: false, pingInterval: 0 });
   for (const build of [buildSingboxConfig, buildXrayConfig]) {
     const profile = JSON.parse(build(state.nodes, state));
-    assert.equal(profile.inbounds.length, 1);
+    if (build === buildXrayConfig) {
+      assert.equal(profile.inbounds.length, 2);
+      assert.deepEqual(profile.inbounds.map((inbound) => inbound.port), [10808, 10809]);
+    } else {
+      assert.equal(profile.inbounds.length, 1);
+    }
     assert.equal(profile.inbounds[0].listen, '127.0.0.1');
   }
   assert.doesNotMatch(buildClashConfig(state.nodes, state), /listen:.*1053/);

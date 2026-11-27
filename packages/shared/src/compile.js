@@ -354,7 +354,14 @@ export function buildXrayConfig(nodes, state) {
     routing: { domainStrategy: 'AsIs', rules: [] }
   };
   const listen = listenAddress(state.settings);
-  config.inbounds = [{ tag: 'socks-in', listen, port: 1080, protocol: 'socks', settings: { udp: false } }];
+  const sniffing = { enabled: true, destOverride: ['http', 'tls'], routeOnly: true };
+  // Standard local ports also make the downloaded config usable in
+  // V2rayNG's Proxy-only fallback mode. For Android-wide routing, V2rayNG's
+  // VPN mode owns the TUN interface and sends app traffic into the core.
+  config.inbounds = [
+    { tag: 'socks-in', listen, port: 10808, protocol: 'socks', settings: { udp: false }, sniffing },
+    { tag: 'http-in', listen, port: 10809, protocol: 'http', settings: {}, sniffing }
+  ];
   if (state.settings.localDns) {
     config.inbounds.push({ tag: 'dns-in', listen, port: 1053, protocol: 'dokodemo-door', settings: { network: 'tcp,udp', address: '1.1.1.1', port: 53 } });
     outbounds.push({ tag: 'dns-out', protocol: 'dns', settings: { nonIPQuery: 'drop' } });
@@ -364,7 +371,9 @@ export function buildXrayConfig(nodes, state) {
   if (state.settings.pingInterval && names.length) {
     config.observatory = { subjectSelector: names, probeURL: 'https://www.gstatic.com/generate_204', probeInterval: `${state.settings.pingInterval}m` };
     config.routing.balancers = [{ tag: 'best', selector: names, strategy: { type: 'leastPing' } }];
-    config.routing.rules.push({ type: 'field', inboundTag: ['socks-in'], balancerTag: 'best' });
+    config.routing.rules.push({ type: 'field', inboundTag: ['socks-in', 'http-in'], balancerTag: 'best' });
+  } else if (names.length) {
+    config.routing.rules.push({ type: 'field', inboundTag: ['socks-in', 'http-in'], outboundTag: names[0] });
   }
   config.dns = {
     tag: 'resolver',

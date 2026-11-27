@@ -516,7 +516,7 @@ function renderLink() {
           ${qr || '<div class="notice">QR unavailable. Use Copy.</div>'}
           <button type="button" class="btn primary" data-action="copy" data-value="${esc(subscription || vless)}">${icon('copy', 15)} Copy subscription</button>
           <button type="button" class="btn" data-action="copy" data-value="${esc(vless)}">${icon('link', 15)} Copy single link</button>
-          ${androidProfile ? `<button type="button" class="btn" data-action="download-xray-profile" data-value="${esc(androidProfile)}">${icon('download', 15)} Download Android Xray JSON</button>` : ''}
+          ${androidProfile ? `<button type="button" class="btn" data-action="download-xray-profile" data-value="${esc(androidProfile)}">${icon('download', 15)} Download Android VPN-ready Xray JSON</button>` : ''}
           <button type="button" class="btn ghost" data-action="show-link" data-id="${esc(node.id)}">${icon('refresh', 15)} Refresh</button>
         </div>
         <div class="stack">
@@ -533,8 +533,9 @@ function renderLink() {
         <li>Install <b>V2rayNG</b> from your app store.</li>
         <li>Copy the subscription link, then in V2rayNG open <b>Subscription settings → +</b> and paste it. Tap <b>Update</b>.</li>
         <li>Or tap <b>+ → Import config from clipboard</b> for the single link.</li>
-        <li>For Chrome and Android-wide use, download the <b>Android Xray JSON</b>, then import that file as an Xray/custom profile. It includes BPB-style UDP blocking so Chrome falls back from QUIC to TCP.</li>
-        <li>Connect and browse.</li>
+        <li>For Chrome and Android-wide use, download the <b>Android VPN-ready Xray JSON</b>, then import it in V2rayNG.</li>
+        <li>In V2rayNG choose <b>Core: Xray</b>, <b>Mode: VPN</b>, and <b>Routing: Global/Proxy</b>. Start the VPN permission prompt, then connect.</li>
+        <li>The profile blocks UDP/QUIC so Chrome falls back to TCP/TLS. TCP websites and normal apps work through the VPN; UDP-only apps cannot work through a Workers relay.</li>
       </ol>
       <div class="notice" style="margin-top:12px">
         Changes save and publish automatically. In V2rayNG, tap <b>Update</b> to refresh the subscription. The subscription link stays the same.
@@ -552,12 +553,12 @@ function renderLink() {
 
     <div class="panel warn">
       <div class="panel-head"><h2>Chrome / Android apps fail, but Telegram works?</h2></div>
-      <p style="margin:0 0 10px"><b>This edge is TCP-only.</b> Telegram works because it uses TCP. Chrome and many apps try <b>QUIC (UDP 443)</b> and <b>UDP DNS</b>, which a Cloudflare Worker cannot carry. Fix it on the phone:</p>
+      <p style="margin:0 0 10px"><b>This edge is TCP-only.</b> Telegram works because it uses TCP. Chrome and many apps try <b>QUIC (UDP 443)</b> and <b>UDP DNS</b>, which a Cloudflare Worker cannot carry. Use the downloaded Android profile and configure the phone as follows:</p>
       <ol class="checklist">
-        <li><b>V2rayNG → Settings → DNS settings:</b> turn on <b>Enable local DNS</b>; set <b>Remote DNS</b> to the Private DNS URL above; set <b>Domain strategy</b> to <span class="mono">IPIfNonMatch</span>.</li>
-        <li><b>V2rayNG → Routing settings:</b> enable <b>Block UDP 443</b> (QUIC). Keep <b>Bypass LAN</b> on.</li>
-        <li><b>Android → Network → Private DNS:</b> set <b>Off</b> (or Automatic).</li>
-        <li><b>Chrome → Privacy → Use secure DNS:</b> choose <b>Custom</b> and paste the Private DNS URL above, or set it to <b>Off</b>.</li>
+        <li><b>V2rayNG:</b> select the imported profile, set <b>Core</b> to <b>Xray</b>, and choose <b>VPN mode</b> (not Proxy-only mode). Accept Android’s VPN permission prompt.</li>
+        <li><b>Routing:</b> choose <b>Global/Proxy</b>; leave <b>Bypass LAN</b> on. Enable <b>Block UDP 443</b> if your V2rayNG version exposes it.</li>
+        <li><b>DNS:</b> set Remote DNS to the Private DNS URL above. Keep Android system Private DNS <b>Off</b> or <b>Automatic</b>.</li>
+        <li><b>Chrome:</b> keep Secure DNS on <b>Automatic</b> or <b>Off</b> so V2rayNG VPN DNS handles it; do not use a browser-only proxy setting.</li>
         <li>Stop/start V2rayNG, then test <b>google.com</b> or <b>github.com</b> in an incognito tab.</li>
       </ol>
       <p style="margin:10px 0 0"><b>Do not test example.com:</b> example.com is itself hosted on Cloudflare, so a direct Worker cannot reach it. That is expected, not a client problem.</p>

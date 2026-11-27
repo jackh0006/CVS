@@ -55,7 +55,7 @@ Then:
 2. Click **Create my server**.
 3. The panel creates the server, the user, publishes it, and opens **Your V2rayNG link**.
 4. For V2rayNG-only use, copy the subscription link or scan the QR code.
-5. For Android browsers and all-app VPN use, click **Download Android Xray JSON** and import the downloaded file in V2rayNG.
+5. For Android browsers and all-app VPN use, click **Download Android VPN-ready Xray JSON**, import it in V2rayNG, select **Xray + VPN mode**, and accept the Android VPN prompt.
 
 That is the whole loop. No manual node/user/publish steps.
 
@@ -294,7 +294,7 @@ When the address is an IP, **SNI and Host must remain the domain Cloudflare serv
 
 This is the **UDP/DNS** limitation, not the node. Telegram uses TCP; Chrome and many apps use **QUIC (UDP 443)** and **UDP DNS**, which a Cloudflare Worker cannot relay.
 
-The reliable path is **Download Android Xray JSON** in the panel, then **V2rayNG → + → Import config from file**. It already blocks UDP/QUIC. If you use a bare VLESS link instead, configure the phone manually:
+The reliable path is **Download Android VPN-ready Xray JSON** in the panel, then **V2rayNG → + → Import config from file → Core: Xray → Mode: VPN**. Accept Android’s VPN prompt. The profile blocks UDP/QUIC and includes local SOCKS (10808) and HTTP (10809) fallback listeners. If you use a bare VLESS link instead, configure the phone manually:
 
 1. **V2rayNG → Settings → DNS settings**
    - **Enable local DNS**: ON

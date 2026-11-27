@@ -152,6 +152,9 @@ test('compiles custom CDN, IPv6, fallback, TFO, DNS and chain proxy', () => {
   assert.equal(out.streamSettings.sockopt.tcpFastOpen, true);
   assert.equal(out.streamSettings.sockopt.dialerProxy, 'chain');
   assert.ok(xray.outbounds.some((item) => item.tag === 'chain' && item.protocol === 'socks'));
+  assert.deepEqual(xray.inbounds.map((item) => item.port), [10808, 10809, 1053]);
+  assert.ok(xray.inbounds.slice(0, 2).every((item) => item.sniffing?.enabled));
+  assert.ok(xray.routing.rules.some((item) => item.network === 'udp' && item.outboundTag === 'block'));
 
   const edge = buildEdgeConfig(state);
   assert.equal(edge.settings.fallbackDomain, 'example.org');

@@ -2,6 +2,11 @@
 
 All notable changes are documented here.
 
+## 1.7.1 — 2026-11-27
+
+- Hardened the downloadable Android Xray profile with explicit SOCKS/HTTP fallback listeners, protocol sniffing, deterministic proxy routing, and TCP fallback from blocked UDP/QUIC.
+- Updated the panel’s V2rayNG guidance for Android-wide VPN mode.
+
 ## 1.7.0 — 2026-11-27
 
 - Added the Server matrix, which creates up to 32 separate VLESS or Trojan nodes from selected Cloudflare IP and ProxyIP relay pairings.
