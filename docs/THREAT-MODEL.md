@@ -15,7 +15,8 @@
 | Passive ISP / DPI | NetFlow, SNI, DNS, packet sizes/timing | TLS to a Cloudflare IP; SNI unless ECH; DNS unless DoH |
 | Active prober | Connects to the edge host, sends malformed requests | Cover site at `/`; 404 elsewhere; a 101 only for a valid path + WebSocket upgrade |
 | Cloudflare | Terminates TLS, runs the Worker, sees KV | VLESS header (destination, UUID, path), SNI, timing, volume; HTTPS payload is inner-TLS ciphertext |
-| Upstream relay | Terminates the TCP connection | Plaintext of everything routed through it |
+| Raw ProxyIP fallback | Relays the TCP stream | TLS SNI, timing, volume, and destination behavior; HTTPS payload remains encrypted end-to-end |
+| SOCKS5 / HTTP relay | Receives proxy requests | Requested destination and traffic metadata; plaintext is exposed only for non-TLS destinations |
 | Destination | Receives the connection | A Cloudflare datacenter IP |
 | Panel attacker | Guesses the secret path, steals a session | Configuration and secrets, if authentication is bypassed |
 
@@ -24,8 +25,8 @@
 - TLS 1.3 at the edge; the client's own TLS to the destination passes through untouched.
 - UUID + secret path; constant-time UUID comparison; generic 404 for unknown paths.
 - No destination/UUID/path logging in the edge.
-- Default-deny destination policy: private IPs, `localhost`, `.local`, port 25, and optionally a port allowlist.
-- Cloudflare IP literals rejected unless an upstream is configured (direct connections would fail anyway).
+- Port 25 is blocked and the panel can enforce a destination-port allowlist.
+- Cloudflare-hosted targets use a Raw ProxyIP/NAT64/relay fallback because direct Worker sockets to Cloudflare ranges are blocked.
 - Panel: secret host/path, password (secret), HMAC session, `HttpOnly; Secure; SameSite=Strict`, CSRF header, origin check, login rate limit.
 - ECH and DoH for ISP-side metadata reduction. ECH is not a defense against Cloudflare.
 

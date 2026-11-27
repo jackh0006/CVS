@@ -12,7 +12,7 @@
  */
 
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -33,6 +33,9 @@ const PANEL_DIR = join(ROOT, 'apps', 'panel');
 const INSTALL_FILE = join(ROOT, '.cv-install.json');
 const EDGE_CONFIG = join(EDGE_DIR, 'wrangler.generated.toml');
 const PANEL_CONFIG = join(PANEL_DIR, 'wrangler.generated.toml');
+
+let hubName;
+let privateDnsUrl;
 
 const useColor = process.stdout.isTTY && !process.env.NO_COLOR;
 const C = useColor
@@ -469,7 +472,9 @@ async function deploy(configPath, label) {
     return { ok: false, url: '' };
   }
   const url = extractWorkerUrl(output);
-  if (!url) {
+  if (!url && label === 'sessions Worker') {
+    ok('Private session hub deployed');
+  } else if (!url) {
     warn(`${label} deployed, but the workers.dev URL was not found in Wrangler output.`);
   } else {
     ok(`${label} deployed: ${url}`);
@@ -551,9 +556,13 @@ async function kvGet(kvId, key) {
 async function kvPut(kvId, key, value) {
   const path = `/tmp/cv-kv-${process.pid}-${Date.now()}.json`;
   writeFileSync(path, value);
-  const result = runWrangler(['kv', 'key', 'put', key, '--path', path, '--namespace-id', kvId, '--remote']);
-  try { chmodSync(path, 0o600); } catch {}
-  return result.status === 0;
+  try {
+    try { chmodSync(path, 0o600); } catch {}
+    const result = runWrangler(['kv', 'key', 'put', key, '--path', path, '--namespace-id', kvId, '--remote']);
+    return result.status === 0;
+  } finally {
+    try { rmSync(path, { force: true }); } catch {}
+  }
 }
 
 function deriveSubdomain(url) {
@@ -565,13 +574,21 @@ function deriveSubdomain(url) {
 }
 
 function migrateInstall(raw) {
-  if (!raw || typeof raw !== 'object') return { panels: [], edge: null, kvId: '' };
+  if (!raw || typeof raw !== 'object') return { panels: [], edge: null, kvId: '', dns: null, hub: null };
+  const dns = raw.dns && raw.dns.name
+    ? raw.dns
+    : raw.dnsName
+      ? { name: raw.dnsName, url: raw.privateDnsUrl || '', path: '/api/resolve' }
+      : null;
+  const hub = raw.hub && raw.hub.name ? raw.hub : raw.hubName ? { name: raw.hubName } : null;
   if (Array.isArray(raw.panels)) {
     return {
       version: 2,
       kvId: raw.kvId || '',
       edge: raw.edge && raw.edge.name ? raw.edge : null,
       panels: raw.panels.filter((p) => p && p.name),
+      dns,
+      hub,
       workersSubdomain: raw.workersSubdomain || '',
       installedAt: raw.installedAt || '',
       edgeName: raw.edgeName || raw.edge?.name || '',
@@ -591,6 +608,8 @@ function migrateInstall(raw) {
     kvId: raw.kvId || '',
     edge: raw.edgeName ? { name: raw.edgeName, host: raw.edgeHost || '' } : null,
     panels,
+    dns,
+    hub,
     workersSubdomain: deriveSubdomain(raw.panelUrl || ''),
     installedAt: raw.installedAt || '',
     edgeName: raw.edgeName || '',
@@ -613,6 +632,8 @@ function saveInstall(reg) {
     kvId: reg.kvId,
     edge: reg.edge,
     panels: reg.panels,
+    dns: reg.dns || null,
+    hub: reg.hub || null,
     workersSubdomain: reg.workersSubdomain || deriveSubdomain(first.url || reg.edge?.host || ''),
     installedAt: reg.installedAt || new Date().toISOString(),
     edgeName: reg.edge?.name || '',
@@ -629,7 +650,8 @@ async function checkEdge(host) {
   if (!host) return { state: 'unknown' };
   try {
     const response = await fetch(`https://${host}/`, { signal: AbortSignal.timeout(10000) });
-    return { state: response.status === 200 ? 'healthy' : 'unhealthy', status: response.status };
+    const unconfigured = response.status === 404 && await response.text() === 'Not found';
+    return { state: response.ok || unconfigured ? 'healthy' : 'unhealthy', status: response.status };
   } catch {
     return { state: 'unreachable' };
   }
@@ -650,6 +672,8 @@ async function checkPanel(panel) {
 
 function panelConfig(name, path, edgeHost, kvId) {
   return template(join(PANEL_DIR, 'wrangler.toml.example'), {
+    __HUB_NAME__: hubName,
+    __DNS_URL__: privateDnsUrl,
     __PANEL_NAME__: name,
     __KV_ID__: kvId,
     __PANEL_PATH__: path,
@@ -659,6 +683,7 @@ function panelConfig(name, path, edgeHost, kvId) {
 
 function edgeConfig(name, kvId) {
   return template(join(EDGE_DIR, 'wrangler.toml.example'), {
+    __HUB_NAME__: hubName,
     __EDGE_NAME__: name,
     __KV_ID__: kvId
   });
@@ -675,7 +700,7 @@ async function deployEdge(name, kvId) {
 }
 
 async function deployPanel(name, path, edgeHost, kvId, options = {}) {
-  if (!path || !path.startsWith('/') || path === '/' || path.includes('//') || !/^\/[A-Za-z0-9._~/-]+$/.test(path)) path = `/c-${randHex(8)}`;
+  if (!path || !path.startsWith('/') || path === '/' || path.includes('//') || !/^\/[A-Za-z0-9._~/-]+$/.test(path)) path = `/work/${randHex(8)}`;
   writeFileSync(PANEL_CONFIG, panelConfig(name, path, edgeHost, kvId));
   const result = await deploy(PANEL_CONFIG, `Panel Worker (${name})`);
   if (!result.ok) return { ok: false, name, path, url: '' };
@@ -707,6 +732,9 @@ async function syncState(kvId, newHost) {
   const oldHost = state.settings?.edgeHost || '';
   state = normalizeState(state, { EDGE_HOST: newHost });
   state.settings.edgeHost = newHost;
+  if (privateDnsUrl && (!state.settings.privateDnsUrl || /\.workers\.dev\//.test(state.settings.privateDnsUrl))) {
+    state.settings.privateDnsUrl = privateDnsUrl;
+  }
   state.settings.defaultAlpn = ['http/1.1'];
   for (const node of state.nodes || []) {
     node.security.alpn = ['http/1.1'];
@@ -734,11 +762,11 @@ async function detectExisting(reg) {
   const workers = await listWorkers();
   const panelNames = [...new Set([
     ...(reg.panels || []).map((p) => p.name),
-    ...workers.filter((name) => name.startsWith('cv-panel-'))
+    ...workers.filter((name) => name.startsWith('cv-panel-') || name.startsWith('northline-web-'))
   ])];
   const edgeNames = [...new Set([
     ...(reg.edge?.name ? [reg.edge.name] : []),
-    ...workers.filter((name) => name.startsWith('cv-edge-'))
+    ...workers.filter((name) => name.startsWith('cv-edge-') || name.startsWith('northline-app-'))
   ])];
   const subdomain = reg.workersSubdomain || deriveSubdomain(reg.panels?.[0]?.url || reg.edge?.host || '');
   const panels = panelNames.map((name) => {
@@ -833,6 +861,8 @@ async function main() {
     say(`  Existing KV:   ${reg.kvId || '(none)'}`);
     say(`  Existing edge: ${reg.edge?.name || '(none)'}`);
     say(`  Existing panels: ${(reg.panels || []).map((p) => p.name).join(', ') || '(none)'}`);
+    say(`  Existing DNS:  ${reg.dns?.name || '(none)'}`);
+    say(`  Existing hub:  ${reg.hub?.name || '(none)'}`);
     say(`  Mode:          ${args.values.mode || 'auto (detected after auth)'}`);
     say(`  Output file:   ${INSTALL_FILE}`);
     say('');
@@ -886,6 +916,23 @@ async function main() {
     ok(`Using KV namespace ${kvId}`);
   }
 
+  const sameInstallation = mode !== 'fresh' && kvId === reg.kvId;
+  const previousName = (service) => {
+    const file = join(ROOT, 'apps', service, 'wrangler.generated.toml');
+    if (!sameInstallation || !existsSync(file)) return '';
+    return /^name = "([a-z0-9-]+)"$/m.exec(readFileSync(file, 'utf8'))?.[1] || '';
+  };
+  hubName = previousName('sessions') || reg.hub?.name || `northline-hub-${kvId.slice(0, 8)}`;
+  const dnsName = previousName('dns') || reg.dns?.name || `northline-api-${kvId.slice(0, 8)}`;
+  for (const [app, replacements] of [['sessions', { __HUB_NAME__: hubName }], ['dns', { __DNS_NAME__: dnsName }]]) {
+    const dir = join(ROOT, 'apps', app);
+    const file = join(dir, 'wrangler.generated.toml');
+    writeFileSync(file, template(join(dir, 'wrangler.toml.example'), replacements));
+    const result = await deploy(file, app + ' Worker');
+    if (!result.ok || (app === 'dns' && !result.url)) process.exit(1);
+    if (app === 'dns') privateDnsUrl = result.url.replace(/\/$/, '') + '/api/resolve';
+  }
+
   if (args.values.password && !args.flags.has('reset-password') && ['update', 'new-edge', 'new-panel'].includes(mode) && (reg.panels || []).length) {
     warn('Existing panel password is kept. Use --reset-password to apply --password.');
   }
@@ -896,16 +943,16 @@ async function main() {
 
   const newEdgeName = async (existing = []) => {
     for (let i = 0; i < 8; i++) {
-      const name = `cv-edge-${randHex(3)}`;
+      const name = `northline-app-${randHex(4)}`;
       if (!existing.includes(name)) return name;
     }
-    return `cv-edge-${randHex(5)}`;
+    return `northline-app-${randHex(5)}`;
   };
 
   if (mode === 'install' || mode === 'fresh') {
     if (mode === 'fresh') {
       if (!args.flags.has('yes')) {
-        const answer = await promptLine('Delete ALL existing cv-panel-* and cv-edge-* Workers and create a fresh KV? Data will be lost. [y/N]: ');
+        const answer = await promptLine('Delete ALL existing Northline edge and panel Workers and create a fresh KV? Data will be lost. [y/N]: ');
         if (!/^y/i.test(answer)) process.exit(0);
       }
       for (const panel of detected.panels) {
@@ -933,8 +980,8 @@ async function main() {
     edge = { name: deployed.name, host: deployed.host };
     ok(`Edge: https://${edge.host}`);
 
-    const panelName = args.values.panelName || `cv-panel-${randHex(3)}`;
-    let panelPath = args.values.panelPath || `/c-${randHex(8)}`;
+    const panelName = args.values.panelName || `northline-web-${randHex(4)}`;
+    let panelPath = args.values.panelPath || `/work/${randHex(8)}`;
     if (!panelPath.startsWith('/')) panelPath = `/${panelPath}`;
     if (panelPath === '/' || !/^\/[A-Za-z0-9._~/-]+$/.test(panelPath)) { fail('Invalid panel path.'); process.exit(1); }
     const panel = await deployPanel(panelName, panelPath, edge.host, kvId, { setSecrets: true, password });
@@ -963,8 +1010,8 @@ async function main() {
 
     step(6, 7, 'Updating the existing panel code…');
     if (!panels.length) {
-      const panelName = `cv-panel-${randHex(3)}`;
-      const panelPath = `/c-${randHex(8)}`;
+      const panelName = `northline-web-${randHex(4)}`;
+      const panelPath = `/work/${randHex(8)}`;
       const panel = await deployPanel(panelName, panelPath, edge.host, kvId, { setSecrets: true, password });
       if (!panel.ok) process.exit(1);
       panels = [panel];
@@ -972,7 +1019,7 @@ async function main() {
     } else {
       const updated = [];
       for (const panel of panels) {
-        const deployedPanel = await deployPanel(panel.name, panel.path || `/c-${randHex(8)}`, edge.host, kvId, {
+        const deployedPanel = await deployPanel(panel.name, panel.path || `/work/${randHex(8)}`, edge.host, kvId, {
           setSecrets: args.flags.has('reset-password'),
           password
         });
@@ -1000,7 +1047,7 @@ async function main() {
     ok(`Edge: https://${edge.host}`);
 
     if (!panels.length) {
-      const panel = await deployPanel(`cv-panel-${randHex(3)}`, `/c-${randHex(8)}`, edge.host, kvId, { setSecrets: true, password });
+      const panel = await deployPanel(`northline-web-${randHex(4)}`, `/work/${randHex(8)}`, edge.host, kvId, { setSecrets: true, password });
       if (!panel.ok) process.exit(1);
       panels = [panel];
       newPassword = true;
@@ -1019,8 +1066,8 @@ async function main() {
       fail('No edge found. Use --mode fresh or install first.');
       process.exit(1);
     }
-    const panelName = args.values.panelName || `cv-panel-${randHex(3)}`;
-    let panelPath = args.values.panelPath || `/c-${randHex(8)}`;
+    const panelName = args.values.panelName || `northline-web-${randHex(4)}`;
+    let panelPath = args.values.panelPath || `/work/${randHex(8)}`;
     if (!panelPath.startsWith('/')) panelPath = `/${panelPath}`;
     if (panelPath === '/' || !/^\/[A-Za-z0-9._~/-]+$/.test(panelPath)) { fail('Invalid panel path.'); process.exit(1); }
     const panel = await deployPanel(panelName, panelPath, edge.host, kvId, { setSecrets: true, password });
@@ -1037,8 +1084,8 @@ async function main() {
       const answer = await promptLine('Delete the existing panel Worker(s) and create a new one? [y/N]: ');
       if (!/^y/i.test(answer)) process.exit(0);
     }
-    const panelName = args.values.panelName || `cv-panel-${randHex(3)}`;
-    let panelPath = args.values.panelPath || `/c-${randHex(8)}`;
+    const panelName = args.values.panelName || `northline-web-${randHex(4)}`;
+    let panelPath = args.values.panelPath || `/work/${randHex(8)}`;
     if (!panelPath.startsWith('/')) panelPath = `/${panelPath}`;
     if (panelPath === '/' || !/^\/[A-Za-z0-9._~/-]+$/.test(panelPath)) { fail('Invalid panel path.'); process.exit(1); }
     const panel = await deployPanel(panelName, panelPath, edge.host, kvId, { setSecrets: true, password });
@@ -1056,6 +1103,8 @@ async function main() {
     kvId,
     edge,
     panels,
+    dns: { name: dnsName, url: privateDnsUrl ? new URL(privateDnsUrl).origin : '', path: '/api/resolve' },
+    hub: { name: hubName },
     workersSubdomain: detected.subdomain || deriveSubdomain(panels[0]?.url || ''),
     installedAt: new Date().toISOString()
   });

@@ -1,0 +1,7 @@
+name = "__DNS_NAME__"
+main = "src/index.js"
+compatibility_date = "2026-03-01"
+workers_dev = true
+
+[vars]
+DNS_PATH = "/api/resolve"

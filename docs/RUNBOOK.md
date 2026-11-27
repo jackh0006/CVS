@@ -6,11 +6,13 @@
 bash install.sh
 ```
 
-Reuses `CV_KV`, the edge worker name, the panel worker name, and the panel path from `.cv-install.json`. It **resets the panel password**. To start clean, delete `.cv-install.json` and the KV namespace first.
+Reuses `CV_KV`, the edge worker name, the panel worker name, and the panel path from `.cv-install.json`. A normal update preserves panel credentials and data. Use `--reset-password` only when you intentionally want to rotate the password. Do not delete the KV namespace unless you intentionally want a destructive fresh install.
 
 ## Deploy a change
 
 ```bash
+npx wrangler@4.70.0 deploy --config apps/sessions/wrangler.generated.toml
+npx wrangler@4.70.0 deploy --config apps/dns/wrangler.generated.toml
 npx wrangler@4.70.0 deploy --config apps/edge/wrangler.generated.toml
 npx wrangler@4.70.0 deploy --config apps/panel/wrangler.generated.toml
 ```
@@ -56,7 +58,7 @@ Secrets (`PANEL_PASSWORD`, `SESSION_SECRET`) are not in the backup; re-set them 
 |---|---|
 | `1102` | CPU limit. Reduce throughput, disable Fragment/ECH on high-volume nodes, or upgrade to Workers Paid. |
 | `1016` / `1003` / `525` | SNI/Host mismatch. Set SNI to the hostname Cloudflare serves. |
-| `proxy request failed` | Destination is on Cloudflare ranges. Add an upstream relay. |
+| `proxy request failed` | Destination is on Cloudflare ranges. Configure a tested Raw ProxyIP fallback, NAT64 prefix, or a real SOCKS5/HTTP relay. |
 | Subscription 404 | Wrong token, user disabled/expired, or not published. |
 | Panel 404 | Wrong secret path. Read `PANEL_PATH` from `wrangler.generated.toml` or `.cv-install.json`. |
 | Panel login 500 | Secrets missing. Re-run the installer or `wrangler secret put`. |

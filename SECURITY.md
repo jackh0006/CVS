@@ -1,45 +1,18 @@
 # Security policy
 
-## Supported versions
+## Supported version
 
-| Version | Supported |
-|---|---|
-| 1.x | yes |
+Security fixes are made on the latest `main` revision.
 
 ## Reporting a vulnerability
 
-Please **do not open a public issue** for a vulnerability.
+Do not open a public issue for a vulnerability that exposes credentials, panel paths, subscription tokens, or a bypass. Use GitHub's private vulnerability reporting for this repository, or contact the repository owner privately through GitHub.
 
-Use GitHub's private vulnerability reporting:
+Include a minimal reproduction, impact, and affected revision. Do not include live passwords, UUIDs, subscription URLs, API tokens, or customer data.
 
-<https://github.com/jackh0006/CV/security/advisories/new>
+## Operational guidance
 
-Include:
-
-- A description and impact.
-- Reproduction steps or a proof of concept.
-- The affected version/commit.
-- Any suggested fix.
-
-You can expect an initial response within a few days. Please allow time for a fix before public disclosure.
-
-## Scope
-
-In scope:
-
-- VLESS parser crashes, memory exhaustion, or authentication bypass.
-- Policy bypass (private IPs, port 25, destination allowlists).
-- Panel authentication, session, CSRF, or secret exposure.
-- Installer behavior that writes secrets to the wrong place.
-- Supply-chain issues in the shipped code.
-
-Out of scope:
-
-- Cloudflare account suspension or Workers terms-of-service enforcement.
-- Guarantees about DPI bypass or traffic-analysis resistance.
-- Issues in third-party clients (V2rayNG, sing-box, Clash, Xray) or upstream relays.
-- Anyone can run a proxy; abuse of a deployment by its owner is not a CV vulnerability.
-
-## Secret handling
-
-The panel password and session secret are Cloudflare Worker secrets. Never paste them into an issue, a log, or a screenshot. If a secret leaks, rotate it immediately with `wrangler secret put` and rotate node UUIDs and paths in the panel.
+- Keep `PANEL_PASSWORD`, `SESSION_SECRET`, subscription tokens, UUIDs, and panel paths private.
+- Use the generated Android Xray JSON profile for browser traffic. It blocks UDP/QUIC because the Worker relay is TCP-only.
+- Use a custom Cloudflare domain plus ECH if ISP-facing server-name privacy matters. This does not hide metadata from Cloudflare.
+- Treat third-party ProxyIP and upstream services as separate trust boundaries.

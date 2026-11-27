@@ -4,18 +4,18 @@
 
 | Format | Endpoint | Notes |
 |---|---|---|
-| Base64 VLESS list | `/sub/<token>` | Default. v2rayNG, v2rayN, NekoBox, Hiddify |
-| Raw VLESS list | `/sub/<token>?format=raw` | Same links, no base64 |
-| Clash Meta / Mihomo | `/sub/<token>?format=clash` | Full minimal config with a `Proxy` selector |
-| sing-box | `/sub/<token>?format=singbox` | Outbounds + selector + route `final` |
-| Xray JSON | `/sub/<token>?format=xray` | Outbound objects + freedom |
+| Base64 VLESS/Trojan list | `/sub/<token>` | Default. v2rayNG, v2rayN, NekoBox, Hiddify |
+| Raw VLESS/Trojan list | `/sub/<token>?format=raw` | Same links, no base64 |
+| Clash Meta / Mihomo | `/sub/<token>?format=clash` | Full config with mixed listener and manual or latency-based selection |
+| sing-box | `/sub/<token>?format=singbox` | Full config with mixed listener, DoH and route selection |
+| Xray JSON | `/sub/<token>?format=xray` | Downloadable Android-ready full config with SOCKS listener, DoH, UDP/QUIC blocking, and optional least-ping balancing |
 
 ## Protocol matrix
 
 | Feature | v2rayNG | v2rayN | sing-box | Clash Meta | Xray | Streisand/Shadowrocket |
 |---|---|---|---|---|---|---|
 | VLESS + WS + TLS | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Early data (`?ed=2048`) | ✓ | ✓ | ✓ (`max_early_data`) | ✓ (`max-early-data`) | ✓ | varies |
+| Early data (`?ed=<bytes>`) | ✓ | ✓ | ✓ (`max_early_data`) | ✓ (`max-early-data`) | ✓ | varies |
 | uTLS `chrome` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | ECH | recent versions | recent versions | ✓ (auto DNS or config) | ✓ (`ech-opts`) | ✓ (`echConfigList`) | varies |
 | Fragment | client UI | client UI | ✓ (`tls.fragment`) | not emitted | client UI | varies |
@@ -45,10 +45,10 @@ Early data uses the `Sec-WebSocket-Protocol` header (Xray's `base64.RawURLEncodi
 | Destination | Works directly? | Fix |
 |---|---|---|
 | Ordinary public IPv4/IPv6 host | yes | — |
-| Host behind Cloudflare | no (`proxy request failed`) | upstream SOCKS5/HTTP/raw relay |
+| Host behind Cloudflare | no (direct Worker socket) | Raw ProxyIP fallback, NAT64, or a real SOCKS5/HTTP relay |
 | Private/loopback/metadata IP | no (blocked by design) | — |
 | Port 25 | no | — |
-| UDP/QUIC | no | not supported |
+| UDP/QUIC | no | Use the Xray JSON profile, which blocks UDP so browsers fall back to TCP |
 
 ## Client test checklist
 

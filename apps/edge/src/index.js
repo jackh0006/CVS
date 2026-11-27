@@ -104,6 +104,63 @@ function notFound(config) {
   });
 }
 
+async function trackSession(env, request, route, path, enabled, server) {
+  if (!enabled || !env.SESSION_HUB) return () => {};
+  const id = crypto.randomUUID();
+  const requestHub = async (endpoint, payload) => {
+    const response = await env.SESSION_HUB.fetch(`https://hub/${endpoint}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!response.ok) throw new Error(`Session hub ${endpoint} failed`);
+    return response.json();
+  };
+  try {
+    await requestHub('add', {
+      id,
+      node: route.name || route.id || '',
+      path,
+      ip: request.headers.get('cf-connecting-ip') || '',
+      country: request.headers.get('cf-ipcountry') || '',
+      ua: request.headers.get('user-agent') || ''
+    });
+  } catch {
+    return () => {};
+  }
+
+  let stopped = false;
+  let pending = false;
+  let timer;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    clearInterval(timer);
+    env.SESSION_HUB.fetch('https://hub/remove', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id })
+    }).catch(() => {});
+  };
+  timer = setInterval(async () => {
+    if (stopped || pending) return;
+    pending = true;
+    try {
+      const status = await requestHub('touch', { id });
+      if (status.kill) {
+        try { server.close(1000, 'removed by owner'); } catch {}
+        stop();
+      }
+    } catch {
+      // Tracking failures must never interrupt the relay.
+    } finally {
+      pending = false;
+    }
+  }, 15_000);
+
+  return stop;
+}
+
 export default {
   async fetch(request, env) {
     const config = await loadConfig(env);
@@ -120,10 +177,11 @@ export default {
       try {
         const route = config.routes?.[url.pathname];
         if (!route) return notFound(config);
-
         const pair = new WebSocketPair();
         const [client, server] = Object.values(pair);
         server.accept();
+        const stopTracking = await trackSession(env, request, route, url.pathname, config.settings?.liveSessions !== false, server);
+        server.addEventListener('close', stopTracking);
         handleVless(server, route, decodeEarlyData(request.headers.get('sec-websocket-protocol'))).catch(() => {
           try { server.close(1011); } catch {}
         });
@@ -139,13 +197,17 @@ export default {
       if (!sub) return notFound(config);
       const format = (url.searchParams.get('format') || '').toLowerCase();
       const payload = subscriptionBody(sub, format);
+      const downloadHeaders = format === 'xray'
+        ? { 'content-disposition': 'attachment; filename="northline-android-xray.json"' }
+        : {};
       return new Response(payload.body, {
         status: 200,
         headers: {
           'content-type': payload.type,
           'cache-control': 'no-store',
           'profile-update-interval': String(sub.updateHours || 12),
-          'x-content-type-options': 'nosniff'
+          'x-content-type-options': 'nosniff',
+          ...downloadHeaders
         }
       });
     }

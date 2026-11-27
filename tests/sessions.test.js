@@ -1,0 +1,102 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { SessionHub } from '../apps/sessions/src/index.js';
+
+class MemoryStorage {
+  constructor(entries = {}) {
+    this.map = new Map(Object.entries(entries));
+  }
+  async put(key, value) { this.map.set(key, value); }
+  async get(key) { return this.map.get(key); }
+  async delete(key) { this.map.delete(key); }
+  async list({ prefix = '' } = {}) {
+    return new Map([...this.map].filter(([key]) => key.startsWith(prefix)));
+  }
+}
+
+function makeHub(entries) {
+  const storage = new MemoryStorage(entries);
+  const state = {
+    storage,
+    getWebSockets: () => [],
+    acceptWebSocket: () => {}
+  };
+  return { hub: new SessionHub(state, {}), storage };
+}
+
+test('session list hides killed sessions and prunes stale ones', async () => {
+  const now = Date.now();
+  const { hub, storage } = makeHub({
+    'session:live': { id: 'live', lastSeen: new Date(now).toISOString(), kill: false },
+    'session:killed': { id: 'killed', lastSeen: new Date(now).toISOString(), kill: true },
+    'session:stale': { id: 'stale', lastSeen: new Date(now - 10 * 60 * 1000).toISOString(), kill: false }
+  });
+
+  const response = await hub.fetch(new Request('https://hub/list'));
+  assert.equal(response.status, 200);
+  const { sessions } = await response.json();
+  assert.deepEqual(sessions.map((session) => session.id), ['live']);
+  assert.equal(storage.map.has('session:stale'), false);
+  assert.equal(storage.map.has('session:killed'), true);
+});
+
+test('kill leaves a tombstone the edge can poll, then removes the client', async () => {
+  const closed = [];
+  const records = new Map([
+    ['session:abc', { id: 'abc', lastSeen: new Date().toISOString(), kill: false }]
+  ]);
+  const ws = {
+    deserializeAttachment: () => records.get('session:abc'),
+    serializeAttachment: (value) => records.set('session:abc', value),
+    close: (code) => closed.push(code)
+  };
+  const storage = new MemoryStorage({ 'session:abc': records.get('session:abc') });
+  const hub = new SessionHub({
+    storage,
+    getWebSockets: () => [ws],
+    acceptWebSocket: () => {}
+  }, {});
+
+  const kill = await hub.fetch(new Request('https://hub/kill', {
+    method: 'POST',
+    body: JSON.stringify({ id: 'abc' })
+  }));
+  assert.equal(kill.status, 200);
+  assert.deepEqual(closed, [1000]);
+  assert.equal(storage.map.get('session:abc').kill, true);
+
+  const status = await hub.fetch(new Request('https://hub/status?id=abc'));
+  assert.equal(status.status, 200);
+  assert.equal((await status.json()).kill, true);
+
+  const missing = await hub.fetch(new Request('https://hub/kill', {
+    method: 'POST',
+    body: JSON.stringify({ id: 'nope' })
+  }));
+  assert.equal(missing.status, 404);
+});
+
+test('edge session records can be added, touched, and removed without a WebSocket hub connection', async () => {
+  const { hub, storage } = makeHub();
+  const id = 'b3b906e3-2d5d-4a33-9d42-4d32ad4677a6';
+  const added = await hub.fetch(new Request('https://hub/add', {
+    method: 'POST',
+    body: JSON.stringify({ id, node: 'Edge', path: '/relay', ip: '192.0.2.1' })
+  }));
+  assert.equal(added.status, 200);
+  assert.equal(storage.map.get(`session:${id}`).node, 'Edge');
+
+  const touched = await hub.fetch(new Request('https://hub/touch', {
+    method: 'POST',
+    body: JSON.stringify({ id })
+  }));
+  assert.equal(touched.status, 200);
+  assert.equal((await touched.json()).kill, false);
+
+  const removed = await hub.fetch(new Request('https://hub/remove', {
+    method: 'POST',
+    body: JSON.stringify({ id })
+  }));
+  assert.equal(removed.status, 200);
+  assert.equal(storage.map.has(`session:${id}`), false);
+});

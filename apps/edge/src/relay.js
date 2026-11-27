@@ -288,7 +288,7 @@ async function openDestination(host, port, route) {
   let lastError = null;
 
   try {
-    return { socket: await connectSocket(host, port) };
+    return { socket: await connectSocket(host, port), viaProxyIp: false };
   } catch (error) {
     lastError = error;
   }
@@ -296,7 +296,7 @@ async function openDestination(host, port, route) {
   const upstream = route.upstream;
   if (upstream && upstream.type === 'raw') {
     try {
-      return { socket: await connectSocket(upstream.host, Number(upstream.port) || 443) };
+      return { socket: await connectSocket(upstream.host, Number(upstream.port) || 443), viaProxyIp: true };
     } catch (error) {
       lastError = error;
     }
@@ -397,6 +397,7 @@ export async function handleVless(server, route, earlyData) {
   let reader = null;
   let ready = false;
   let closed = false;
+  let retriedProxyIp = false;
   let queued = 0;
   let chain = Promise.resolve();
 
@@ -419,9 +420,23 @@ export async function handleVless(server, route, earlyData) {
     try { server.close(code); } catch {}
   };
 
-  const startPump = (activeReader) => {
-    activeReader.pump((chunk) => send(chunk))
-      .then(() => closeWs(1000))
+  const startPump = (activeReader, retryProxyIp = null) => {
+    let received = false;
+    activeReader.pump((chunk) => { received = true; send(chunk); })
+      .then(async () => {
+        if (!received && retryProxyIp && !retriedProxyIp && !closed) {
+          retriedProxyIp = true;
+          try {
+            await retryProxyIp();
+            return;
+          } catch {
+            closeSocket();
+            closeWs(1011);
+            return;
+          }
+        }
+        closeWs(1000);
+      })
       .catch(() => { closeSocket(); closeWs(1011); });
   };
 
@@ -444,7 +459,17 @@ export async function handleVless(server, route, earlyData) {
       send(new Uint8Array([0, 0]));
       if (parsed.payload && parsed.payload.length) await writer.write(parsed.payload);
 
-      startPump(reader);
+      const retryProxyIp = !opened.viaProxyIp && route.upstream?.type === 'raw'
+        ? async () => {
+            closeSocket();
+            socket = await connectSocket(route.upstream.host, Number(route.upstream.port) || 443);
+            writer = socket.writable.getWriter();
+            reader = new SocketReader(socket);
+            if (parsed.payload && parsed.payload.length) await writer.write(parsed.payload);
+            startPump(reader);
+          }
+        : null;
+      startPump(reader, retryProxyIp);
       return;
     }
     await writer.write(data);

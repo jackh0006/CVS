@@ -1,8 +1,13 @@
 name = "__EDGE_NAME__"
 main = "src/index.js"
 compatibility_date = "2026-03-01"
+compatibility_flags = ["nodejs_compat"]
 workers_dev = true
 
 kv_namespaces = [
   { binding = "CV_KV", id = "__KV_ID__" }
 ]
+
+[[services]]
+binding = "SESSION_HUB"
+service = "__HUB_NAME__"

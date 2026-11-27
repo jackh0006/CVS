@@ -1,11 +1,11 @@
 {
   "name": "cv",
-  "version": "1.5.0-beta",
+  "version": "1.6.0",
   "private": true,
   "type": "module",
   "description": "CV \u2014 a private VLESS-over-Cloudflare-Workers relay with a stealth control panel and a one-command installer.",
   "scripts": {
-    "test": "node --test tests/vless.test.js tests/ip.test.js tests/compile.test.js tests/network.test.js tests/dns.test.js tests/sessions.test.js",
+    "test": "node --test tests/vless.test.js tests/ip.test.js tests/compile.test.js tests/network.test.js tests/dns.test.js tests/sessions.test.js tests/installer.test.js",
     "install:cf": "node scripts/install.mjs",
     "deploy:edge": "npx --yes wrangler@4.70.0 deploy --config apps/edge/wrangler.generated.toml",
     "deploy:panel": "npx --yes wrangler@4.70.0 deploy --config apps/panel/wrangler.generated.toml",

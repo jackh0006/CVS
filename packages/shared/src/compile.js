@@ -17,7 +17,7 @@ export function b64encodeUtf8(text) {
 
 export function resolveAddress(node, state) {
   if (node.address.mode === 'workersdev') {
-    return (node.address.value || state?.settings?.edgeHost || '').trim();
+    return (node.address.value || state?.settings?.customCdn || state?.settings?.edgeHost || '').trim();
   }
   return String(node.address.value || '').trim();
 }
@@ -25,7 +25,7 @@ export function resolveAddress(node, state) {
 export function resolveSni(node, state) {
   if (node.security.sni) return node.security.sni;
   if (node.address.mode === 'domain') return node.address.value;
-  if (node.address.mode === 'workersdev') return resolveAddress(node, state);
+  if (node.address.mode === 'workersdev') return node.address.value || state.settings.edgeHost;
   return '';
 }
 
@@ -64,18 +64,22 @@ export function buildVlessLink(node, uuid, state, name = node.name) {
   }
   params.push(['host', host]);
   params.push(['path', pathWithEarlyData(node)]);
+  if (node.protocol === 'trojan') params.shift();
   const query = params.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
-  return `vless://${uuid}@${authorityHost(address)}:${node.address.port}?${query}#${encodeURIComponent(name)}`;
+  const credential = node.protocol === 'trojan' ? encodeURIComponent(node.auth.password) : uuid;
+  return `${node.protocol}://${credential}@${authorityHost(address)}:${node.address.port}?${query}#${encodeURIComponent(name)}`;
 }
 
 function uniqueNames(nodes) {
-  const counts = new Map();
+  const used = new Set(['direct', 'proxy', 'Proxy', 'chain', 'dns-out', 'DIRECT', 'REJECT', 'GLOBAL']);
   const names = [];
   for (const node of nodes) {
     const base = node.name || 'Node';
-    const count = (counts.get(base) || 0) + 1;
-    counts.set(base, count);
-    names.push(count === 1 ? base : `${base} (${count})`);
+    let name = base;
+    let suffix = 2;
+    while (used.has(name)) name = `${base} (${suffix++})`;
+    used.add(name);
+    names.push(name);
   }
   return names;
 }
@@ -90,10 +94,10 @@ function clashProxyLines(node, uuid, name, state) {
   const host = resolveHost(node, state);
   const lines = [
     `  - name: ${yamlString(name)}`,
-    '    type: vless',
+    `    type: ${node.protocol}`,
     `    server: ${yamlString(address)}`,
     `    port: ${node.address.port}`,
-    `    uuid: ${yamlString(uuid)}`,
+    node.protocol === 'trojan' ? `    password: ${yamlString(node.auth.password)}` : `    uuid: ${yamlString(uuid)}`,
     '    network: ws',
     '    udp: false',
     `    tls: ${node.security.tls ? 'true' : 'false'}`
@@ -112,6 +116,8 @@ function clashProxyLines(node, uuid, name, state) {
       else if (sni) lines.push(`      query-server-name: ${yamlString(sni)}`);
     }
   }
+  if (state.settings.tcpFastOpen) lines.push('    tfo: true');
+  if (state.settings.chainProxy?.type) lines.push('    dialer-proxy: "chain"');
   lines.push('    ws-opts:');
   lines.push(`      path: ${yamlString(pathWithEarlyData(node))}`);
   lines.push('      headers:');
@@ -132,11 +138,11 @@ function singboxOutbound(node, uuid, name, state) {
   const sni = resolveSni(node, state);
   const host = resolveHost(node, state);
   const out = {
-    type: 'vless',
+    type: node.protocol,
     tag: name,
     server: address,
     server_port: node.address.port,
-    uuid,
+    ...(node.protocol === 'trojan' ? { password: node.auth.password } : { uuid }),
     network: 'tcp',
     tls: {
       enabled: Boolean(node.security.tls)
@@ -152,6 +158,8 @@ function singboxOutbound(node, uuid, name, state) {
     out.transport.max_early_data = node.transport.earlyData;
     out.transport.early_data_header_name = 'Sec-WebSocket-Protocol';
   }
+  if (state.settings.tcpFastOpen) out.tcp_fast_open = true;
+  if (state.settings.chainProxy?.type && state.settings.chainProxy?.host) out.detour = 'chain';
   if (node.security.tls) {
     out.tls.server_name = sni;
     if (node.security.alpn?.length) out.tls.alpn = [...node.security.alpn];
@@ -189,10 +197,14 @@ function xrayOutbound(node, uuid, name, state) {
     if (node.security.fingerprint) stream.tlsSettings.fingerprint = node.security.fingerprint;
     if (node.security.ech && node.security.echConfig) stream.tlsSettings.echConfigList = node.security.echConfig;
   }
+  const sockopt = {};
+  if (state.settings.tcpFastOpen) sockopt.tcpFastOpen = true;
+  if (state.settings.chainProxy?.type && state.settings.chainProxy?.host) sockopt.dialerProxy = 'chain';
+  if (Object.keys(sockopt).length) stream.sockopt = sockopt;
   return {
     tag: name,
-    protocol: 'vless',
-    settings: {
+    protocol: node.protocol,
+    settings: node.protocol === 'trojan' ? { servers: [{ address, port: node.address.port, password: node.auth.password }] } : {
       vnext: [{
         address,
         port: node.address.port,
@@ -217,23 +229,47 @@ export function buildNodeArtifacts(node, state, name = node.name) {
   };
 }
 
+function resolver(settings) {
+  return settings.remoteDns || settings.privateDnsUrl ||
+    (settings.edgeHost ? `https://${settings.edgeHost}${settings.dnsPath || '/api/resolve'}` : 'https://1.1.1.1/dns-query');
+}
+
+function listenAddress(settings) {
+  return settings.allowLan ? '0.0.0.0' : '127.0.0.1';
+}
+
 export function buildClashConfig(nodes, state) {
   if (!nodes.length) {
     return 'mixed-port: 7890\nallow-lan: false\nmode: rule\nlog-level: info\nproxies: []\n';
   }
   const names = uniqueNames(nodes);
   const proxies = nodes.map((node, i) => clashProxyLines(node, activeUuid(node), names[i], state).join('\n')).join('\n');
+  const chain = state.settings.chainProxy;
+  const chainLines = chain?.type ? [
+    '  - ' + JSON.stringify({
+      name: 'chain', type: chain.type, server: chain.host, port: chain.port,
+      username: chain.username, password: chain.password, tfo: Boolean(state.settings.tcpFastOpen)
+    })
+  ] : [];
   return [
     '# CV subscription — Fragment (if enabled) must be set in the client UI.',
     'mixed-port: 7890',
-    'allow-lan: false',
+    `allow-lan: ${Boolean(state.settings.allowLan)}`,
+    `ipv6: ${state.settings.ipv6 !== false}`,
+    'dns:',
+    '  enable: true',
+    ...(state.settings.localDns !== false ? [`  listen: ${listenAddress(state.settings)}:1053`] : []),
+    `  ipv6: ${state.settings.ipv6 !== false}`,
+    '  default-nameserver: ["https://1.1.1.1/dns-query"]',
+    `  nameserver: [${yamlString(resolver(state.settings))}]`,
     'mode: rule',
     'log-level: info',
     'proxies:',
     proxies,
+    ...chainLines,
     'proxy-groups:',
     '  - name: "Proxy"',
-    '    type: select',
+    ...(state.settings.pingInterval ? ['    type: url-test', '    url: https://www.gstatic.com/generate_204', `    interval: ${60 * state.settings.pingInterval}`] : ['    type: select']),
     '    proxies:',
     ...names.map((name) => `      - ${yamlString(name)}`),
     'rules:',
@@ -245,31 +281,98 @@ export function buildClashConfig(nodes, state) {
 export function buildSingboxConfig(nodes, state) {
   const names = uniqueNames(nodes);
   const outbounds = nodes.map((node, i) => singboxOutbound(node, activeUuid(node), names[i], state));
-  if (outbounds.length) {
+  const chain = state.settings.chainProxy || {};
+  if (names.length && chain.type && chain.host) {
     outbounds.push({
-      type: 'selector',
+      type: chain.type === 'http' ? 'http' : 'socks',
+      tag: 'chain',
+      server: chain.host,
+      server_port: chain.port,
+      ...(state.settings.tcpFastOpen ? { tcp_fast_open: true } : {}),
+      ...(chain.username ? { username: chain.username, password: chain.password } : {})
+    });
+  }
+  if (names.length) {
+    outbounds.push({
+      type: state.settings.pingInterval ? 'urltest' : 'selector',
       tag: 'proxy',
       outbounds: names,
-      default: names[0]
+      ...(state.settings.pingInterval ? { interval: `${state.settings.pingInterval}m`, idle_timeout: `${Math.max(30, state.settings.pingInterval * 2)}m`, url: 'https://www.gstatic.com/generate_204' } : { default: names[0] })
     });
   }
   outbounds.push({ type: 'direct', tag: 'direct' });
+  const settings = state.settings;
+  const endpoint = new URL(resolver(settings));
+  const listen = listenAddress(settings);
+  const inbounds = [{ type: 'mixed', tag: 'mixed-in', listen, listen_port: 1080 }];
+  const rules = [];
+  if (settings.localDns) {
+    inbounds.push({ type: 'direct', tag: 'dns-in', listen, listen_port: 1053 });
+    rules.push({ inbound: 'dns-in', action: 'hijack-dns' });
+  }
   return JSON.stringify({
     log: { level: 'info' },
-    outbounds,
-    route: { rules: [], final: outbounds.length > 1 ? 'proxy' : 'direct' }
+    dns: {
+      servers: [
+        { type: 'https', tag: 'bootstrap', server: '1.1.1.1' },
+        { type: 'https', tag: 'remote', server: endpoint.hostname.replace(/^\[|\]$/g, ''), server_port: Number(endpoint.port) || 443,
+          path: endpoint.pathname + endpoint.search, domain_resolver: 'bootstrap' }
+      ],
+      final: 'remote', strategy: settings.ipv6 === false ? 'ipv4_only' : 'prefer_ipv4'
+    },
+    inbounds, outbounds,
+    route: { default_domain_resolver: 'remote', rules, final: names.length ? 'proxy' : 'direct' }
   }, null, 2);
 }
 
 export function buildXrayConfig(nodes, state) {
   const names = uniqueNames(nodes);
   const outbounds = nodes.map((node, i) => xrayOutbound(node, activeUuid(node), names[i], state));
+  const chain = state.settings.chainProxy || {};
+  if (names.length && chain.type && chain.host) {
+    outbounds.push({
+      tag: 'chain',
+      protocol: chain.type === 'http' ? 'http' : 'socks',
+      ...(state.settings.tcpFastOpen ? { streamSettings: { sockopt: { tcpFastOpen: true } } } : {}),
+      settings: {
+        servers: [{
+          address: chain.host,
+          port: chain.port,
+          ...(chain.username ? { users: [{ user: chain.username, pass: chain.password }] } : {})
+        }]
+      }
+    });
+  }
   outbounds.push({ tag: 'direct', protocol: 'freedom' });
-  return JSON.stringify({
+  // Workers WebSocket relays are TCP-only. Rejecting UDP makes browsers such
+  // as Chrome fall back from QUIC/HTTP3 to TCP/TLS instead of silently timing
+  // out. This mirrors BPB's normal Worker Xray profile behavior.
+  outbounds.push({ tag: 'block', protocol: 'blackhole', settings: { response: { type: 'none' } } });
+  const config = {
     log: { loglevel: 'warning' },
     outbounds,
     routing: { domainStrategy: 'AsIs', rules: [] }
-  }, null, 2);
+  };
+  const listen = listenAddress(state.settings);
+  config.inbounds = [{ tag: 'socks-in', listen, port: 1080, protocol: 'socks', settings: { udp: false } }];
+  if (state.settings.localDns) {
+    config.inbounds.push({ tag: 'dns-in', listen, port: 1053, protocol: 'dokodemo-door', settings: { network: 'tcp,udp', address: '1.1.1.1', port: 53 } });
+    outbounds.push({ tag: 'dns-out', protocol: 'dns', settings: { nonIPQuery: 'drop' } });
+    config.routing.rules.push({ type: 'field', inboundTag: ['dns-in'], outboundTag: 'dns-out' });
+  }
+  config.routing.rules.push({ type: 'field', network: 'udp', outboundTag: 'block' });
+  if (state.settings.pingInterval && names.length) {
+    config.observatory = { subjectSelector: names, probeURL: 'https://www.gstatic.com/generate_204', probeInterval: `${state.settings.pingInterval}m` };
+    config.routing.balancers = [{ tag: 'best', selector: names, strategy: { type: 'leastPing' } }];
+    config.routing.rules.push({ type: 'field', inboundTag: ['socks-in'], balancerTag: 'best' });
+  }
+  config.dns = {
+    tag: 'resolver',
+    servers: [resolver(state.settings)],
+    queryStrategy: state.settings.ipv6 === false ? 'UseIPv4' : 'UseIP'
+  };
+  config.routing.rules.push({ type: 'field', inboundTag: ['resolver'], outboundTag: 'direct' });
+  return JSON.stringify(config, null, 2);
 }
 
 export function isUserActive(user, at = Date.now()) {
@@ -334,10 +437,13 @@ export function buildEdgeConfig(state, at = Date.now()) {
     routes[node.transport.path] = {
       id: node.id,
       name: node.name,
+      protocol: node.protocol,
+      ...(node.protocol === 'trojan' ? { password: node.auth.password } : {}),
       uuids: [...node.auth.uuids],
       upstream: resolveUpstream(state, node),
       nat64: node.nat64 || '',
       dohUrl: state.settings.dohUrl || 'https://cloudflare-dns.com/dns-query',
+      ipv6: state.settings.ipv6 !== false,
       destPorts: Array.isArray(node.destPorts) ? [...node.destPorts] : [],
       allowCf: Boolean(node.allowCf || state.settings.allowCfDest),
       maxHeaderBytes: state.settings.maxHeaderBytes || 4096,
@@ -350,7 +456,12 @@ export function buildEdgeConfig(state, at = Date.now()) {
     publishedAt: new Date(at).toISOString(),
     settings: {
       edgeHost: state.settings.edgeHost || '',
+      dohUrl: state.settings.dohUrl,
       dnsPath: state.settings.dnsPath || '/api/resolve',
+      privateDnsUrl: state.settings.privateDnsUrl || '',
+      ipv6: state.settings.ipv6 !== false,
+      fallbackDomain: state.settings.fallbackDomain || '',
+      liveSessions: state.settings.liveSessions !== false,
       coverEnabled: state.settings.coverEnabled !== false,
       coverHtml: state.settings.coverHtml || '',
       notFoundHtml: state.settings.notFoundHtml || ''

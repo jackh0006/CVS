@@ -11,6 +11,7 @@ import {
   buildNodeArtifacts,
   buildSubscriptions,
   buildVlessLink,
+  buildXrayConfig,
   pathWithEarlyData,
   subscriptionBody
 } from '../packages/shared/src/compile.js';
@@ -121,6 +122,41 @@ test('builds a published edge config and subscriptions', () => {
   assert.equal(body.type, 'text/plain; charset=utf-8');
   const decoded = Buffer.from(body.body.trim(), 'base64').toString('utf8');
   assert.match(decoded, /^vless:\/\//);
+});
+
+test('compiles custom CDN, IPv6, fallback, TFO, DNS and chain proxy', () => {
+  const state = normalizeState(defaultState(ENV), ENV);
+  state.settings = {
+    ...state.settings,
+    privateDnsUrl: 'https://dns.example.com/api/resolve',
+    remoteDns: 'https://dns.example.com/api/resolve',
+    tcpFastOpen: true,
+    ipv6: false,
+    customCdn: 'cdn.example.com',
+    fallbackDomain: 'example.org',
+    liveSessions: false,
+    chainProxy: { type: 'socks5', host: '127.0.0.1', port: 1080, username: '', password: '' }
+  };
+  const node = defaultNode(state.settings, {
+    address: { mode: 'workersdev', value: '', port: 443 }
+  });
+  state.nodes.push(node);
+
+  const link = buildVlessLink(node, node.auth.uuids[0], state);
+  assert.match(link, /@cdn\.example\.com:443/);
+
+  const xray = JSON.parse(buildXrayConfig(state.nodes, state));
+  assert.ok(xray.dns.servers.includes('https://dns.example.com/api/resolve'));
+  assert.equal(xray.dns.queryStrategy, 'UseIPv4');
+  const out = xray.outbounds.find((item) => item.tag === node.name);
+  assert.equal(out.streamSettings.sockopt.tcpFastOpen, true);
+  assert.equal(out.streamSettings.sockopt.dialerProxy, 'chain');
+  assert.ok(xray.outbounds.some((item) => item.tag === 'chain' && item.protocol === 'socks'));
+
+  const edge = buildEdgeConfig(state);
+  assert.equal(edge.settings.fallbackDomain, 'example.org');
+  assert.equal(edge.settings.liveSessions, false);
+  assert.equal(edge.routes[node.transport.path].ipv6, false);
 });
 
 test('compiles the private DNS path and rejects conflicts', () => {

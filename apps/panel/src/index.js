@@ -9,7 +9,6 @@ import {
 } from '../../../packages/shared/src/schema.js';
 import { buildEdgeConfig, buildNodeArtifacts } from '../../../packages/shared/src/compile.js';
 import { isIpLiteral, isPrivateIp, isValidHostname } from '../../../packages/shared/src/cf-ranges.js';
-import { isValidUuid } from '../../../packages/shared/src/vless.js';
 import {
   clearCookie,
   fromBase64Url,
@@ -319,6 +318,26 @@ async function handleApi(request, env, sub, url) {
     if (request.headers.get('x-studio-request') !== '1') return json({ error: 'Missing request header.' }, 403);
   }
 
+  if (sub === 'sessions' && method === 'GET') {
+    if (env.SESSION_HUB) {
+      const response = await env.SESSION_HUB.fetch('https://hub/list');
+      return new Response(response.body, { status: response.status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+    }
+    return json({ error: 'Session hub binding is missing.' }, 503);
+  }
+
+  if (sub === 'sessions' && method === 'POST') {
+    const body = await readJson(request);
+    const id = String(body.id || '');
+    if (!/^[0-9a-f-]{36}$/i.test(id)) return json({ error: 'Invalid session id.' }, 400);
+    if (body.action !== 'kill') return json({ error: 'Unknown action.' }, 400);
+    if (env.SESSION_HUB) {
+      const response = await env.SESSION_HUB.fetch('https://hub/kill', { method: 'POST', body: JSON.stringify({ id }) });
+      return new Response(response.body, { status: response.status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+    }
+    return json({ error: 'Session hub binding is missing.' }, 503);
+  }
+
   if (sub === 'state' && method === 'GET') {
     const state = await loadState(env);
     return json({ state, meta: await meta(env, state) });
@@ -340,7 +359,7 @@ async function handleApi(request, env, sub, url) {
     const body = await readJson(request);
     const state = await loadState(env);
     const node = normalizeNode(body.node || {});
-    if (!node.auth.uuids.length || !isValidUuid(node.auth.uuids[0])) {
+    if (node.protocol === 'vless' && !node.auth.uuids.length) {
       node.auth.uuids = [crypto.randomUUID()];
     }
     const nodes = state.nodes.filter((n) => n.id !== node.id).concat(node);

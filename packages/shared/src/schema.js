@@ -101,6 +101,17 @@ export function defaultSettings(env = {}) {
     echAuto: true,
     dohUrl: 'https://cloudflare-dns.com/dns-query',
     dnsPath: '/api/resolve',
+    privateDnsUrl: env.PRIVATE_DNS_URL || '',
+    ipv6: true,
+    localDns: true,
+    allowLan: false,
+    tcpFastOpen: false,
+    remoteDns: '',
+    pingInterval: 0,
+    customCdn: '',
+    fallbackDomain: '',
+    liveSessions: true,
+    chainProxy: { type: '', host: '', port: 0, username: '', password: '' },
     blockPorts: [25],
     allowCfDest: false,
     maxHeaderBytes: 4096,
@@ -153,7 +164,7 @@ export function normalizeNode(node) {
     id: typeof source.id === 'string' ? source.id : newId('node'),
     name: typeof source.name === 'string' ? source.name : 'Node',
     enabled: source.enabled !== false,
-    protocol: 'vless',
+    protocol: source.protocol || 'vless',
     address: {
       mode: ADDRESS_MODES.includes(address.mode) ? address.mode : 'workersdev',
       value: typeof address.value === 'string' ? address.value.trim() : '',
@@ -175,6 +186,7 @@ export function normalizeNode(node) {
       fragment: Boolean(security.fragment)
     },
     auth: {
+      password: typeof auth.password === 'string' ? auth.password : '',
       uuids: Array.isArray(auth.uuids) && auth.uuids.length
         ? auth.uuids.filter((x) => typeof x === 'string')
         : []
@@ -224,6 +236,24 @@ export function normalizeState(input, env = {}) {
   settings.dnsPath = typeof settings.dnsPath === 'string' && settings.dnsPath.trim() ? settings.dnsPath.trim() : '/api/resolve';
   if (!settings.dnsPath.startsWith('/')) settings.dnsPath = `/${settings.dnsPath}`;
   settings.dnsPath = settings.dnsPath.replace(/\/+$/, '') || '/api/resolve';
+  settings.ipv6 = settings.ipv6 !== false;
+  settings.localDns = settings.localDns !== false;
+  settings.allowLan = settings.allowLan === true;
+  settings.tcpFastOpen = settings.tcpFastOpen === true;
+  settings.liveSessions = settings.liveSessions !== false;
+  settings.remoteDns = typeof settings.remoteDns === 'string' ? settings.remoteDns.trim() : '';
+  settings.privateDnsUrl = typeof settings.privateDnsUrl === 'string' ? settings.privateDnsUrl.trim() : '';
+  settings.customCdn = typeof settings.customCdn === 'string' ? settings.customCdn.trim() : '';
+  settings.fallbackDomain = typeof settings.fallbackDomain === 'string' ? settings.fallbackDomain.trim() : '';
+  settings.pingInterval = Number.isInteger(settings.pingInterval) ? settings.pingInterval : Number(settings.pingInterval) || 0;
+  const chain = settings.chainProxy && typeof settings.chainProxy === 'object' ? settings.chainProxy : {};
+  settings.chainProxy = {
+    type: ['socks5', 'http'].includes(chain.type) ? chain.type : '',
+    host: typeof chain.host === 'string' ? chain.host.trim() : '',
+    port: Number.isInteger(chain.port) ? chain.port : Number(chain.port) || 0,
+    username: typeof chain.username === 'string' ? chain.username : '',
+    password: typeof chain.password === 'string' ? chain.password : ''
+  };
   settings.coverHtml = typeof settings.coverHtml === 'string' ? settings.coverHtml : DEFAULT_COVER_HTML;
   settings.notFoundHtml = typeof settings.notFoundHtml === 'string' ? settings.notFoundHtml : DEFAULT_404_HTML;
 
@@ -312,13 +342,41 @@ export function validateState(input, env = {}) {
   } else if (dnsPath === '/sub' || dnsPath.startsWith('/sub/') || dnsPath.startsWith('/_cv')) {
     err(errors, 'settings.dnsPath', 'Private DNS path uses a reserved prefix.');
   }
+  if (state.settings.fallbackDomain && !isValidHostname(state.settings.fallbackDomain)) {
+    err(errors, 'settings.fallbackDomain', 'Fallback domain must be a valid hostname.');
+  }
+  if (state.settings.customCdn && !isValidHostname(state.settings.customCdn) && !isIpLiteral(state.settings.customCdn)) {
+    err(errors, 'settings.customCdn', 'Custom CDN must be a hostname or IP address.');
+  }
+  for (const key of ['privateDnsUrl', 'remoteDns', 'dohUrl']) {
+    if (!state.settings[key]) continue;
+    try {
+      const url = new URL(state.settings[key]);
+      if (url.protocol !== 'https:' || url.username || url.password || url.hash) throw new Error();
+    } catch {
+      err(errors, 'settings.' + key, 'DNS requires a valid HTTPS resolver URL.');
+    }
+  }
+  if (!Number.isInteger(state.settings.pingInterval) || state.settings.pingInterval < 0 || state.settings.pingInterval > 1440) {
+    err(errors, 'settings.pingInterval', 'Ping interval must be 0–1440 minutes.');
+  }
+  if (state.settings.chainProxy.type) {
+    const chain = state.settings.chainProxy;
+    if (!isValidHostname(chain.host) && !isIpLiteral(chain.host)) {
+      err(errors, 'settings.chainProxy.host', 'Chain proxy host must be a hostname or IP.');
+    }
+    if (!Number.isInteger(chain.port) || chain.port < 1 || chain.port > 65535) {
+      err(errors, 'settings.chainProxy.port', 'Chain proxy port must be 1–65535.');
+    }
+  }
 
   for (const node of state.nodes) {
     const where = `nodes.${node.id || '(missing id)'}`;
     if (!node.id || ids.has(node.id)) err(errors, where, 'Node id is missing or duplicated.');
     ids.add(node.id);
     if (!node.name.trim()) err(errors, where, 'Node name is required.');
-    if (node.protocol !== 'vless') err(errors, where, 'Only VLESS is implemented in this build.');
+    if (!['vless', 'trojan'].includes(node.protocol)) err(errors, where, 'Choose VLESS or Trojan.');
+    if (node.protocol === 'trojan' && (!node.auth.password || !node.security.tls)) err(errors, where, 'Trojan requires a password and TLS.');
 
     const path = node.transport.path;
     if (!path.startsWith('/') || /\s/.test(path) || path.length > 96) {
@@ -336,7 +394,7 @@ export function validateState(input, env = {}) {
       paths.set(path, node.name);
     }
 
-    if (!node.auth.uuids.length) err(errors, where, 'At least one UUID is required.');
+    if (node.protocol === 'vless' && !node.auth.uuids.length) err(errors, where, 'At least one UUID is required.');
     for (const uuid of node.auth.uuids) {
       if (!isValidUuid(uuid)) err(errors, where, `Invalid UUID: ${uuid}`);
     }

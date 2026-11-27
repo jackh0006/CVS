@@ -1,6 +1,6 @@
 const BASE = location.pathname.replace(/\/index\.html$/, '').replace(/\/+$/, '');
 const root = document.getElementById('app');
-const app = { S: null, META: null, view: 'dashboard', edit: null, dirty: false, linkNodeId: null, linkArtifacts: null, linkWarnings: [] };
+const app = { S: null, META: null, view: 'dashboard', edit: null, dirty: false, linkNodeId: null, linkArtifacts: null, linkWarnings: [], sessions: [], sessionTimer: null };
 
 const ICONS = {
   grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
@@ -91,7 +91,8 @@ async function api(path, options = {}) {
   try { data = raw ? JSON.parse(raw) : {}; } catch { data = { error: raw }; }
   if (!response.ok) {
     const first = data.errors && data.errors[0] ? data.errors[0].message : '';
-    const error = new Error(data.error || first || `Request failed (${response.status})`);
+    const detail = data.error && first ? `${data.error} ${first}` : (data.error || first || `Request failed (${response.status})`);
+    const error = new Error(detail);
     error.status = response.status;
     error.data = data;
     throw error;
@@ -146,13 +147,15 @@ function subUrl(userToken, format) {
 }
 
 function dnsUrl() {
+  const configured = app.S?.settings.remoteDns || app.S?.settings.privateDnsUrl;
+  if (configured) return configured;
   const host = (app.META && app.META.edgeHost) || (app.S && app.S.settings.edgeHost) || '';
   const path = (app.S && app.S.settings.dnsPath) || '/api/resolve';
   return host ? `https://${host}${path}` : '';
 }
 
 function nodeAddress(node) {
-  if (node.address.mode === 'workersdev') return (app.META && app.META.edgeHost) || '(set edge host)';
+  if (node.address.mode === 'workersdev') return (app.S && app.S.settings.customCdn) || (app.META && app.META.edgeHost) || '(set edge host)';
   return node.address.value || '—';
 }
 
@@ -194,6 +197,7 @@ function pageTitle() {
     users: 'Users & subscriptions',
     addresses: 'IPs & proxies',
     settings: 'Setup',
+    sessions: 'Live sessions',
     audit: 'History'
   })[app.view] || 'Overview';
 }
@@ -232,6 +236,7 @@ function render() {
         ${navItem('users', 'Users', 'users', S.users.length)}
         ${navItem('addresses', 'IPs & proxies', 'globe', S.domains.length + S.ipPools.length + S.upstreams.length)}
         ${navItem('settings', 'Setup', 'sliders')}
+        ${navItem('sessions', 'Sessions', 'eye')}
         ${navItem('audit', 'History', 'list')}
       </nav>
       <div class="sidebar-foot">
@@ -262,6 +267,7 @@ function page() {
     case 'user': return renderUserEditor();
     case 'addresses': return renderAddresses();
     case 'settings': return renderSettings();
+    case 'sessions': return renderSessions();
     case 'audit': return renderAudit();
     default: return renderDashboard();
   }
@@ -286,6 +292,12 @@ function renderDashboard() {
         ? `<button type="button" class="btn primary" data-action="quick-create">${icon('zap', 16)} Create my server</button>`
         : `<button type="button" class="btn primary" data-nav="settings">${icon('sliders', 16)} Set up edge host</button>`}
     </div>
+
+    <section class="panel">
+      <div class="panel-head"><h2>DNS over HTTPS</h2></div>
+      ${dnsUrl() ? codeBlock('dashboard-dns-url', dnsUrl()) : '<p>Set a Private DNS URL in Setup.</p>'}
+      ${S.settings.privateDnsUrl && S.settings.privateDnsUrl !== dnsUrl() ? `<details><summary>Private DNS endpoint</summary>${codeBlock('dashboard-private-dns-url', S.settings.privateDnsUrl)}</details>` : ''}
+    </section>
 
     <div class="panel">
       <div class="panel-head"><h2>How it works</h2><span class="spacer"></span><span class="faint">No networking knowledge needed</span></div>
@@ -317,7 +329,7 @@ function renderDashboard() {
         <b>Cloudflare IPs are optional.</b> Put clean IPs in <b>IPs & proxies</b>. Then in a server choose <b>“A Cloudflare IP from my list”</b>. The app connects to the IP, but the camouflage domain stays your Worker/domain. That is normal and correct.
       </div>
       <div class="notice info" style="margin-top:10px">
-        <b>Proxy IPs are only for websites behind Cloudflare.</b> Add a SOCKS5/HTTP proxy IP in <b>IPs & proxies</b>. Then choose it in the server. A public proxy sees your plaintext; use your own.
+        <b>ProxyIP fallbacks are for websites behind Cloudflare.</b> Add a <b>Raw ProxyIP (BPB)</b> on the provider’s port, normally 443, in <b>IPs & proxies</b>, then select it in the server. The Worker retries it only after direct egress fails. SOCKS5/HTTP entries are only for real relay services.
       </div>
       <div class="notice" style="margin-top:10px">
         <b>No clean IP yet?</b> Leave the server on “Automatic — Worker address”. It works without any IPs.
@@ -417,9 +429,9 @@ function renderNodeEditor() {
             <span class="help">Leave empty to use the Worker address. If you connect to a Cloudflare IP, <b>keep this as the Worker/domain</b> — never paste the IP here.</span>
           </label>
 
-          <label class="field full"><span>Proxy IP (optional — only for websites behind Cloudflare)</span>
+          <label class="field full"><span>ProxyIP fallback (optional — BPB-compatible)</span>
             <select name="upstreamId"><option value="">No proxy IP (direct)</option>${upstreams}</select>
-            <span class="help">If a website fails with “proxy request failed”, add a proxy IP below and select it. A public proxy IP can see your traffic.</span>
+            <span class="help">For a BPB-style ProxyIP, choose a saved <b>Raw ProxyIP</b>. The Worker retries it only when a direct destination connection fails. Your phone still connects to the Cloudflare Worker.</span>
           </label>
 
           <label class="field full"><span>NAT64 prefix (optional — fallback for IPv4-only destinations)</span>
@@ -432,9 +444,9 @@ function renderNodeEditor() {
           <summary>Add a new proxy IP</summary>
           <div class="details-body">
             <div class="form-grid three">
-              <label class="field"><span>Type</span><select name="proxyType">${option('socks5', 'SOCKS5', 'socks5')}${option('http', 'HTTP CONNECT', 'socks5')}${option('raw', 'Raw preface', 'socks5')}</select></label>
+              <label class="field"><span>Type</span><select name="proxyType">${option('raw', 'Raw ProxyIP (BPB)', 'raw')}${option('socks5', 'SOCKS5', 'raw')}${option('http', 'HTTP CONNECT', 'raw')}</select></label>
               <label class="field"><span>Proxy host / IP</span><input type="text" name="proxyHost" class="mono" placeholder="relay.example.net"></label>
-              <label class="field"><span>Port</span><input type="number" name="proxyPort" value="1080" min="1" max="65535"></label>
+              <label class="field"><span>Port</span><input type="number" name="proxyPort" value="443" min="1" max="65535"></label>
               <label class="field"><span>Username (optional)</span><input type="text" name="proxyUsername" autocomplete="off"></label>
               <label class="field"><span>Password (optional)</span><input type="password" name="proxyPassword" autocomplete="new-password"></label>
             </div>
@@ -450,7 +462,9 @@ function renderNodeEditor() {
           <div class="form-grid">
             <label class="field"><span>Secret path</span><input type="text" name="path" value="${esc(n.transport.path)}" required class="mono" maxlength="96"><span class="help">Must start with /. Keep it secret. Reserved: /, /sub/, /_cv.</span></label>
             <label class="field"><span>Early data (bytes)</span><input type="number" name="earlyData" value="${Number(n.transport.earlyData) || 0}" min="0" max="4096"><span class="help">2048 is good for v2rayNG.</span></label>
-            <label class="field full"><span>UUIDs (one per line)</span><textarea name="uuids" id="uuid-box" class="code" required>${esc(n.auth.uuids.join('\n'))}</textarea><button type="button" class="btn small" data-action="gen-uuid" data-target="uuid-box">${icon('refresh', 14)} Add UUID</button></label>
+            <label class="field"><span>Protocol</span><select name="protocol">${option('vless', 'VLESS', n.protocol)}${option('trojan', 'Trojan', n.protocol)}</select></label>
+            <label class="field"><span>Trojan password</span><input type="password" name="trojanPassword" value="${esc(n.auth.password || '')}" autocomplete="new-password"></label>
+            <label class="field full"><span>UUIDs (one per line)</span><textarea name="uuids" id="uuid-box" class="code">${esc(n.auth.uuids.join('\n'))}</textarea><button type="button" class="btn small" data-action="gen-uuid" data-target="uuid-box">${icon('refresh', 14)} Add UUID</button></label>
             <label class="check"><input type="checkbox" name="tls" ${n.security.tls ? 'checked' : ''}><span>TLS</span></label>
             <label class="check"><input type="checkbox" name="ech" ${n.security.ech ? 'checked' : ''}><span>ECH (needs a custom domain)</span></label>
             <label class="check"><input type="checkbox" name="fragment" ${n.security.fragment ? 'checked' : ''}><span>Fragment (client-side)</span></label>
@@ -484,6 +498,7 @@ function renderLink() {
   }
   const user = app.S.users.find((u) => u.enabled && (!u.nodeIds.length || u.nodeIds.includes(node.id)));
   const subscription = user ? subUrl(user.token) : '';
+  const androidProfile = subscription ? `${subscription}?format=xray` : '';
   const vless = app.linkArtifacts?.vless || '';
   const warnings = app.linkWarnings || [];
   const qr = qrSvg(vless);
@@ -499,6 +514,7 @@ function renderLink() {
           ${qr || '<div class="notice">QR unavailable. Use Copy.</div>'}
           <button type="button" class="btn primary" data-action="copy" data-value="${esc(subscription || vless)}">${icon('copy', 15)} Copy subscription</button>
           <button type="button" class="btn" data-action="copy" data-value="${esc(vless)}">${icon('link', 15)} Copy single link</button>
+          ${androidProfile ? `<button type="button" class="btn" data-action="download-xray-profile" data-value="${esc(androidProfile)}">${icon('download', 15)} Download Android Xray JSON</button>` : ''}
           <button type="button" class="btn ghost" data-action="show-link" data-id="${esc(node.id)}">${icon('refresh', 15)} Refresh</button>
         </div>
         <div class="stack">
@@ -515,6 +531,7 @@ function renderLink() {
         <li>Install <b>V2rayNG</b> from your app store.</li>
         <li>Copy the subscription link, then in V2rayNG open <b>Subscription settings → +</b> and paste it. Tap <b>Update</b>.</li>
         <li>Or tap <b>+ → Import config from clipboard</b> for the single link.</li>
+        <li>For Chrome and Android-wide use, download the <b>Android Xray JSON</b>, then import that file as an Xray/custom profile. It includes BPB-style UDP blocking so Chrome falls back from QUIC to TCP.</li>
         <li>Connect and browse.</li>
       </ol>
       <div class="notice" style="margin-top:12px">
@@ -524,7 +541,7 @@ function renderLink() {
 
     <div class="panel">
       <div class="panel-head"><h2>Private DNS (DoH)</h2><span class="spacer"></span>${badge(dnsUrl() ? 'Ready' : 'Set edge host', dnsUrl() ? 'ok' : 'warn')}</div>
-      <p style="margin:0 0 10px">Use this DNS URL in V2rayNG or Chrome. It travels over the same normal-looking host as the connection, so your network sees one HTTPS site.</p>
+      <p style="margin:0 0 10px">Use this DNS URL in V2rayNG or Chrome. Queries go to the HTTPS resolver shown below.</p>
       ${dnsUrl() ? codeBlock('dns-url', dnsUrl()) : '<div class="notice warn">Set the edge host first.</div>'}
       <div class="kv"><span class="k">V2rayNG</span><span class="v">Settings → DNS settings → Remote DNS</span></div>
       <div class="kv"><span class="k">Chrome</span><span class="v">Privacy and security → Use secure DNS → Custom</span></div>
@@ -660,16 +677,16 @@ function renderAddresses() {
     </div>
 
     <div class="panel">
-      <div class="panel-head"><h2>Proxy IPs (upstream relays)</h2><span class="spacer"></span><span class="faint">Only for Cloudflare-hosted websites</span></div>
+      <div class="panel-head"><h2>ProxyIP fallbacks and upstream relays</h2><span class="spacer"></span><span class="faint">Only when direct egress fails</span></div>
       <div class="notice info">
-        <b>What this is:</b> a separate TCP relay that the edge Worker uses when the destination is itself hosted on Cloudflare. If a normal website fails with <span class="mono">proxy request failed</span>, add one here and select it in the server.
-        <br><b>Privacy:</b> a public proxy IP sees your plaintext. Use your own relay, or accept the tradeoff.
+        <b>BPB-style ProxyIP:</b> select <b>Raw ProxyIP</b>, enter the provider IP/domain, and normally use port <b>443</b>. When a direct Cloudflare-target connection fails or returns no data, the Worker retries the raw TLS stream through this address. Your V2RayNG connection remains to the Cloudflare Worker.
+        <br><b>SOCKS5 / HTTP:</b> use these only for a real relay that explicitly supports that protocol.
       </div>
       <form data-form="upstream" class="form-grid three">
         <label class="field"><span>Name</span><input type="text" name="name" placeholder="My relay" required></label>
-        <label class="field"><span>Type</span><select name="type">${option('socks5', 'SOCKS5', 'socks5')}${option('http', 'HTTP CONNECT', 'socks5')}${option('raw', 'Raw preface', 'socks5')}</select></label>
+        <label class="field"><span>Type</span><select name="type">${option('raw', 'Raw ProxyIP (BPB)', 'raw')}${option('socks5', 'SOCKS5', 'raw')}${option('http', 'HTTP CONNECT', 'raw')}</select></label>
         <label class="field"><span>Host / IP</span><input type="text" name="host" placeholder="relay.example.net" required class="mono"></label>
-        <label class="field"><span>Port</span><input type="number" name="port" value="1080" min="1" max="65535"></label>
+        <label class="field"><span>Port</span><input type="number" name="port" value="443" min="1" max="65535"></label>
         <label class="field"><span>Username</span><input type="text" name="username" autocomplete="off"></label>
         <label class="field"><span>Password</span><input type="password" name="password" autocomplete="new-password"></label>
         <div class="field full"><button class="btn" type="submit">${icon('plus', 14)} Save proxy IP</button></div>
@@ -715,7 +732,7 @@ function renderSettings() {
       <div class="panel">
         <div class="panel-head"><h2>Edge</h2></div>
         <div class="form-grid">
-          <label class="field full"><span>Edge host</span><input type="text" name="edgeHost" value="${esc(s.edgeHost)}" class="mono" placeholder="cv-edge-xxxx.username.workers.dev"><span class="help">The hostname of the deployed edge Worker (no https://). Nodes in workers.dev mode use this automatically. The edge must be deployed before this hostname resolves.</span></label>
+          <label class="field full"><span>Edge host / custom domain</span><input type="text" name="edgeHost" value="${esc(s.edgeHost)}" class="mono" placeholder="your-domain.com or worker.workers.dev"><span class="help">The hostname of the deployed edge Worker or a custom domain bound to it (no https://). Nodes that used the old host for SNI/Host are updated automatically.</span></label>
           <label class="field"><span>Workspace title</span><input type="text" name="panelTitle" value="${esc(s.panelTitle)}" maxlength="40"></label>
           <label class="field"><span>Subscription update interval (hours)</span><input type="number" name="subscriptionUpdateHours" value="${s.subscriptionUpdateHours}" min="1" max="168"></label>
           <label class="field full"><span>Private DNS path</span><input type="text" name="dnsPath" value="${esc(s.dnsPath || '/api/resolve')}" class="mono"><span class="help">The DoH endpoint on the edge, e.g. <span class="mono">/api/resolve</span>. Use a normal-looking API path. Publishing applies it.</span></label>
@@ -729,6 +746,36 @@ function renderSettings() {
           <label class="field"><span>ALPN</span><input type="text" name="defaultAlpn" value="${esc((s.defaultAlpn || []).join(', '))}" class="mono"></label>
           <label class="field"><span>Early data</span><input type="number" name="defaultEarlyData" value="${s.defaultEarlyData || 0}" min="0" max="4096"></label>
         </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h2>Client &amp; network</h2></div>
+        <div class="form-grid three">
+          <label class="check"><input type="checkbox" name="ipv6" ${s.ipv6 !== false ? 'checked' : ''}><span>Allow IPv6</span></label>
+          <label class="check"><input type="checkbox" name="localDns" ${s.localDns !== false ? 'checked' : ''}><span>Local DNS (client)</span></label>
+          <label class="check"><input type="checkbox" name="allowLan" ${s.allowLan ? 'checked' : ''}><span>Allow LAN</span></label>
+          <label class="check"><input type="checkbox" name="tcpFastOpen" ${s.tcpFastOpen ? 'checked' : ''}><span>TCP Fast Open</span></label>
+          <label class="check"><input type="checkbox" name="liveSessions" ${s.liveSessions !== false ? 'checked' : ''}><span>Track live sessions</span></label>
+          <label class="field"><span>Best ping interval (minutes)</span><input type="number" name="pingInterval" value="${s.pingInterval || 0}" min="0" max="1440"><span class="help">0 disables latency checks.</span></label>
+          <label class="field full"><span>Private DNS URL (DoH)</span><input type="text" name="privateDnsUrl" value="${esc(s.privateDnsUrl || '')}" class="mono" placeholder="https://.../api/resolve"><span class="help">Used by full client profiles when Remote DNS is empty.</span></label>
+          <label class="field"><span>Remote DNS</span><input type="text" name="remoteDns" value="${esc(s.remoteDns || '')}" class="mono" placeholder="Leave empty to use Private DNS"><span class="help">HTTPS resolver URL for generated profiles.</span></label>
+          <label class="field"><span>Custom CDN</span><input type="text" name="customCdn" value="${esc(s.customCdn || '')}" class="mono" placeholder="cdn.example.com or IP"><span class="help">Overrides the address for workers.dev nodes. SNI/Host stay the edge host.</span></label>
+          <label class="field"><span>Fallback domain</span><input type="text" name="fallbackDomain" value="${esc(s.fallbackDomain || '')}" class="mono" placeholder="example.com"><span class="help">Unknown edge paths are fetched from this site.</span></label>
+        </div>
+        <details class="panel" style="margin-top:14px;background:var(--panel-2)">
+          <summary>Chain proxy (client-side)</summary>
+          <div class="details-body">
+            <div class="form-grid three">
+              <label class="field"><span>Type</span><select name="chainType">${option('', 'Off', s.chainProxy?.type || '')}${option('socks5', 'SOCKS5', s.chainProxy?.type)}${option('http', 'HTTP CONNECT', s.chainProxy?.type)}</select></label>
+              <label class="field"><span>Host</span><input type="text" name="chainHost" value="${esc(s.chainProxy?.host || '')}" class="mono"></label>
+              <label class="field"><span>Port</span><input type="number" name="chainPort" value="${s.chainProxy?.port || 1080}" min="1" max="65535"></label>
+              <label class="field"><span>Username</span><input type="text" name="chainUsername" value="${esc(s.chainProxy?.username || '')}" autocomplete="off"></label>
+              <label class="field"><span>Password</span><input type="password" name="chainPassword" value="${esc(s.chainProxy?.password || '')}" autocomplete="new-password"></label>
+            </div>
+            <div class="notice">Download a full Xray, sing-box or Mihomo profile to use the chain proxy.</div>
+          </div>
+        </details>
+        <div class="notice" style="margin-top:12px">Full profiles listen on port 1080 (Xray or sing-box) or 7890 (Mihomo). Local DNS adds port 1053. Allow LAN binds the listeners to all IPv4 interfaces.</div>
       </div>
 
       <div class="panel">
@@ -794,6 +841,24 @@ function renderSettings() {
     </div>`;
 }
 
+function renderSessions() {
+  const rows = app.sessions || [];
+  return `
+    <div class="panel tight">
+      <div class="panel-head" style="padding:18px 20px 0"><h2>Live sessions</h2><span class="spacer"></span>${badge(`${rows.length} active`, rows.length ? 'ok' : 'off')}<button class="btn" data-action="refresh-sessions">${icon('refresh', 14)} Refresh</button></div>
+      <div class="table-wrap"><table><thead><tr><th>Node</th><th>IP</th><th>Country</th><th>Started</th><th>Last seen</th><th></th></tr></thead><tbody>
+        ${rows.map((s) => `<tr><td><strong>${esc(s.node || '—')}</strong><div class="sub mono">${esc(s.path || '')}</div></td><td class="mono">${esc(s.ip || '—')}</td><td>${esc(s.country || '—')}</td><td class="nowrap">${esc(fmt(s.startedAt))}</td><td class="nowrap">${esc(fmt(s.lastSeen))}</td><td class="right"><button class="btn small danger" data-action="kill-session" data-id="${esc(s.id)}">${icon('trash', 14)} Remove</button></td></tr>`).join('') || '<tr><td colspan="6" class="empty">No live sessions.</td></tr>'}
+      </tbody></table></div>
+      <div class="notice" style="margin:12px 16px">This list refreshes every 10 seconds while open. Remove closes the selected connection. Clients with valid credentials can reconnect.</div>
+    </div>`;
+}
+
+async function refreshSessions() {
+  const data = await api('/sessions');
+  app.sessions = data.sessions || [];
+  if (app.view === 'sessions') render();
+}
+
 function renderAudit() {
   const rows = [...(app.S.audit || [])].reverse();
   return `
@@ -850,6 +915,7 @@ async function save(options = {}) {
       toast('State changed elsewhere; reloaded.', 'err');
       return false;
     }
+    if (error.status === 400) await reload();
     throw error;
   }
 }
@@ -907,9 +973,9 @@ function parseNodeForm(form) {
 
   const proxyHost = String(fd.get('proxyHost') || '').trim();
   const newUpstream = proxyHost ? {
-    type: String(fd.get('proxyType') || 'socks5'),
+    type: String(fd.get('proxyType') || 'raw'),
     host: proxyHost,
-    port: Number(fd.get('proxyPort')) || 1080,
+    port: Number(fd.get('proxyPort')) || 443,
     username: String(fd.get('proxyUsername') || ''),
     password: String(fd.get('proxyPassword') || '')
   } : null;
@@ -919,7 +985,7 @@ function parseNodeForm(form) {
     id,
     name: String(fd.get('name') || '').trim(),
     enabled: fd.get('enabled') === 'on',
-    protocol: 'vless',
+    protocol: String(fd.get('protocol') || 'vless'),
     address: {
       mode,
       value: addressValue,
@@ -940,7 +1006,7 @@ function parseNodeForm(form) {
       fingerprint: String(fd.get('fingerprint') || 'chrome'),
       fragment: fd.get('fragment') === 'on'
     },
-    auth: { uuids: parseList(fd.get('uuids')) },
+    auth: { uuids: parseList(fd.get('uuids')), password: String(fd.get('trojanPassword') || '') },
     upstreamId: String(fd.get('upstreamId') || ''),
     nat64: String(fd.get('nat64') || '').trim(),
     destPorts: parseList(fd.get('destPorts')).map(Number).filter((p) => Number.isInteger(p)),
@@ -1074,6 +1140,23 @@ async function handleForm(form) {
       defaultEarlyData: Number(fd.get('defaultEarlyData')) || 0,
       subscriptionUpdateHours: Number(fd.get('subscriptionUpdateHours')) || 12,
       dnsPath: String(fd.get('dnsPath') || '').trim() || '/api/resolve',
+      privateDnsUrl: String(fd.get('privateDnsUrl') || '').trim(),
+      ipv6: fd.get('ipv6') === 'on',
+      localDns: fd.get('localDns') === 'on',
+      allowLan: fd.get('allowLan') === 'on',
+      tcpFastOpen: fd.get('tcpFastOpen') === 'on',
+      liveSessions: fd.get('liveSessions') === 'on',
+      remoteDns: String(fd.get('remoteDns') || '').trim(),
+      pingInterval: Number(fd.get('pingInterval')) || 0,
+      customCdn: String(fd.get('customCdn') || '').trim(),
+      fallbackDomain: String(fd.get('fallbackDomain') || '').trim(),
+      chainProxy: {
+        type: String(fd.get('chainType') || ''),
+        host: String(fd.get('chainHost') || '').trim(),
+        port: Number(fd.get('chainPort')) || 0,
+        username: String(fd.get('chainUsername') || ''),
+        password: String(fd.get('chainPassword') || '')
+      },
       blockPorts: parseList(fd.get('blockPorts')).map(Number).filter((p) => Number.isInteger(p)),
       allowCfDest: fd.get('allowCfDest') === 'on',
       maxHeaderBytes: Number(fd.get('maxHeaderBytes')) || 4096,
@@ -1122,9 +1205,9 @@ async function handleForm(form) {
     app.S.upstreams.push({
       id: rid('up'),
       name: String(fd.get('name') || '').trim(),
-      type: String(fd.get('type') || 'socks5'),
+      type: String(fd.get('type') || 'raw'),
       host: String(fd.get('host') || '').trim(),
-      port: Number(fd.get('port')) || 1080,
+      port: Number(fd.get('port')) || 443,
       username: String(fd.get('username') || ''),
       password: String(fd.get('password') || ''),
       notes: ''
@@ -1211,7 +1294,7 @@ async function previewNode(form) {
         <div class="panel-head"><h2>Client preview</h2><span class="spacer"></span>${warnings.length ? badge(`${warnings.length} warning(s)`, 'warn') : badge('Valid', 'ok')}</div>
         ${warnings.length ? `<div class="notice" style="margin-bottom:12px">${warnings.map((w) => esc(w)).join('<br>')}</div>` : ''}
         <div class="stack">
-          <div><div class="field"><span>V2rayNG / vless://</span></div>${codeBlock('preview-vless', result.links.vless)}</div>
+          <div><div class="field"><span>V2rayNG / single link</span></div>${codeBlock('preview-vless', result.links.vless)}</div>
           <div><div class="field"><span>Clash Meta</span></div>${codeBlock('preview-clash', result.links.clash)}</div>
           <div><div class="field"><span>sing-box outbound</span></div>${codeBlock('preview-singbox', result.links.singbox)}</div>
           <div><div class="field"><span>Xray outbound</span></div>${codeBlock('preview-xray', result.links.xray)}</div>
@@ -1269,7 +1352,11 @@ async function handleAction(action, el) {
     if (!node) return;
     if (!confirm(`Delete node "${node.name}"? This cannot be undone.`)) return;
     app.S.nodes = app.S.nodes.filter((n) => n.id !== node.id);
+    for (const user of app.S.users) {
+      user.nodeIds = (user.nodeIds || []).filter((id) => id !== node.id);
+    }
     await save();
+    await publish({ silent: true });
     app.view = 'nodes';
     app.edit = null;
     render();
@@ -1328,6 +1415,16 @@ async function handleAction(action, el) {
     }
     return;
   }
+  if (action === 'refresh-sessions') {
+    await refreshSessions();
+    return;
+  }
+  if (action === 'kill-session') {
+    await api('/sessions', { method: 'POST', body: { id: el.dataset.id, action: 'kill' } });
+    toast('Disconnect requested.', 'ok');
+    await refreshSessions();
+    return;
+  }
   if (action === 'copy' || action === 'copy-target') {
     let value = el.dataset.value || '';
     if (action === 'copy-target') {
@@ -1348,6 +1445,12 @@ async function handleAction(action, el) {
       area.remove();
       toast('Copied');
     }
+    return;
+  }
+  if (action === 'download-xray-profile') {
+    const href = el.dataset.value;
+    if (!href) return;
+    window.open(href, '_blank', 'noopener');
     return;
   }
   if (action === 'fetch-ech') {
@@ -1417,9 +1520,14 @@ function syncCamouflage(force = false) {
 root.addEventListener('click', async (event) => {
   const nav = event.target.closest('[data-nav]');
   if (nav) {
+    if (app.sessionTimer) { clearInterval(app.sessionTimer); app.sessionTimer = null; }
     app.view = nav.dataset.nav;
     app.edit = null;
     render();
+    if (app.view === 'sessions') {
+      refreshSessions().catch((error) => toast(error.message, 'err'));
+      app.sessionTimer = setInterval(() => refreshSessions().catch(() => {}), 10000);
+    }
     return;
   }
   const el = event.target.closest('[data-action]');

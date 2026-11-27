@@ -36,7 +36,7 @@ bash install.sh
 
 If `login` says you are already logged in, that is fine — continue. If the installer asks for a token, press **Enter** to use browser login.
 
-The installer creates the KV namespace, deploys both Workers, sets the panel password, and prints your **panel link**:
+The installer creates the KV namespace, deploys the edge, panel, DNS Worker, and private session hub, sets the panel password, and prints your **panel link**:
 
 ```
 Panel
@@ -54,10 +54,21 @@ Then:
 1. Open the panel link and sign in.
 2. Click **Create my server**.
 3. The panel creates the server, the user, publishes it, and opens **Your V2rayNG link**.
-4. Copy the subscription link, or scan the QR code.
-5. In V2rayNG: **Subscription settings → + → paste → Update**.
+4. For V2rayNG-only use, copy the subscription link or scan the QR code.
+5. For Android browsers and all-app VPN use, click **Download Android Xray JSON** and import the downloaded file in V2rayNG.
 
 That is the whole loop. No manual node/user/publish steps.
+
+## Update without rebuilding your setup
+
+Run this from the same checkout whenever you want the latest release:
+
+```bash
+git pull --ff-only
+bash install.sh --mode update --yes
+```
+
+This updates the DNS Worker, session hub, edge, and panel while retaining the existing KV data, secret panel path, panel password, users, UUIDs, subscriptions, and profile URLs. Use `--reset-password` only when you intentionally want to rotate the panel password.
 
 ---
 
@@ -68,13 +79,13 @@ Open **IPs & proxies** in the panel. None of these are required for a working se
 | What | Where it goes | What it does |
 |---|---|---|
 | **Cloudflare IPs** (clean IPs) | **IPs & proxies → Cloudflare IPs** | The app connects to this IP instead of the Worker hostname. In a server choose **“A Cloudflare IP from my list”**. The **camouflage domain stays the Worker/domain** — that is correct. |
-| **Proxy IPs** (upstream relays) | **IPs & proxies → Proxy IPs** | Only for websites that are themselves hosted on Cloudflare. If a site fails with `proxy request failed`, add a SOCKS5/HTTP relay and select it in the server. |
+| **ProxyIP fallback** | **IPs & proxies → ProxyIP fallbacks and upstream relays** | For BPB-style Cloudflare-target fallback, choose **Raw ProxyIP** and normally port `443`. The Worker retries the raw TLS stream only after a direct connection fails. |
 | **Your domain** | **IPs & proxies → My domains** | Required only for ECH. Attach it to the edge Worker in Cloudflare first, then click **Fetch ECH**. |
 
 In the server editor, the **Easy setup** card has:
 - **Where should V2rayNG connect?** — Automatic, my domain, or a Cloudflare IP.
 - **Camouflage domain** — auto-filled; if you connect to an IP, keep this as the Worker/domain.
-- **Proxy IP** — optional, with an “Add a new proxy IP” form right there.
+- **ProxyIP fallback** — optional. Use **Raw ProxyIP (BPB)** for a provider-supplied ProxyIP, usually on port `443`; use SOCKS5/HTTP only for an actual relay service.
 - **Save & see V2rayNG link** — saves, publishes, and opens the link page with the exact link and QR.
 
 If you paste a Cloudflare IP into a server, it is saved to **My Cloudflare IPs** automatically.
@@ -83,14 +94,22 @@ If you paste a Cloudflare IP into a server, it is saved to **My Cloudflare IPs**
 
 ## What you get
 
-- **VLESS + WebSocket + TLS** links that import directly into V2rayNG.
-- **Subscriptions** in four formats: base64 VLESS list, Clash Meta YAML, sing-box JSON, Xray JSON.
+- **VLESS and Trojan over WebSocket + TLS** links that import directly into V2rayNG.
+- **Subscriptions** in four formats: base64 share links, Clash Meta YAML, sing-box JSON, Xray JSON.
 - **x-ui-style panel**: one-click **Create my server**, big V2rayNG link page with QR, users, IPs & proxies, domains, cover site, audit, backups.
 - **Guided server editor**: plain-language “Where should V2rayNG connect?”, auto-filled camouflage domain, inline Cloudflare IP picker and proxy-IP form.
 - **ECH** support for custom domains (Cloudflare enables ECH by default on Free zones).
 - **Stealth options**: custom domain, ECH, uTLS fingerprint, early data, Fragment hint, IPv4/IPv6 addresses, alternative ports, cover website, secret panel path.
 - **Policy controls**: block ports, destination-port allowlists, private/Cloudflare IP guards, optional SOCKS5 / HTTP CONNECT / raw upstream.
-- **One-command installer** that creates the KV namespace, deploys both Workers, sets secrets, and prints the panel URL.
+- **One-command installer** that creates the KV namespace, deploys the edge, panel, DNS Worker, and private session hub, sets secrets, and prints the panel URL.
+
+## Network settings and live sessions
+
+In the server editor, choose VLESS and edit its UUIDs, or choose Trojan and enter its password. Publish and refresh the client subscription after rotating credentials. A published custom domain must also be bound to the edge Worker in Cloudflare. The custom CDN setting changes the dial address of default workers.dev nodes while preserving the TLS and WebSocket host.
+
+The DNS Worker accepts RFC 8484 GET and POST queries at `/api/resolve`. Under **Settings → Client & network**, Remote DNS overrides the private DoH URL for full profiles. Local DNS opens port 1053 on the client. Allow LAN is off by default because it exposes local listeners to the network. Xray and sing-box use proxy port 1080 and Mihomo uses 7890. Keep best-ping disabled for a single node. A node’s Raw ProxyIP fallback is an edge-side retry after direct dialing fails or returns no data. The chain proxy is a client-side hop on the way to the edge.
+
+Enable live tracking, publish, then open **Sessions**. Each row represents an authenticated TCP connection. Remove closes that stream. The client can reconnect until its credentials are changed. Session metadata includes the node, path, client IP, country, user agent and timestamps while the connection is open.
 
 ## Panel preview
 
@@ -108,7 +127,7 @@ These are properties of Cloudflare Workers, not bugs:
 |---|---|
 | **TCP only** | No UDP, QUIC, WireGuard, Hysteria, TUIC, Telegram calls, or game traffic. |
 | **Cloudflare terminates TLS** | Cloudflare can see the VLESS header (destination, UUID, path), timing, and volume. HTTPS content is still end-to-end encrypted to the destination. ECH hides your domain from the ISP, not from Cloudflare. |
-| **Outbound to Cloudflare IPs is blocked** | Sites hosted behind Cloudflare fail unless you configure an **upstream relay** (SOCKS5/HTTP/raw). A public relay sees your plaintext. |
+| **Outbound to Cloudflare IPs is blocked** | Sites hosted behind Cloudflare need a **Raw ProxyIP** fallback, NAT64, or a real SOCKS5/HTTP relay. A Raw ProxyIP can see SNI, timing, and traffic volume; HTTPS content remains encrypted end-to-end. |
 | **100k requests/day (Free)** | One WebSocket connection = one request. Realistically 2–3 users. Every reconnect counts. |
 | **10 ms CPU/invocation (Free)** | Sustained high throughput can hit Error 1102. Workers Paid ($5/mo) gives far more headroom. |
 | **No mux** | The edge does not implement Xray's smux. Generated configs disable mux. |
@@ -225,9 +244,9 @@ node scripts/install.mjs --reset-password
 2. **Setup → Edge host** should already be filled. If not, paste the edge hostname (without `https://`).
 3. On **Home**, click **Create my server**.
 4. The panel creates the server and a personal subscription, publishes it, and opens **Your V2rayNG link**.
-5. Copy the subscription link, or scan the QR code.
-6. In **V2rayNG**: **Subscription settings → + → paste → Update**.
-7. Connect. If a site fails with `proxy request failed`, open **IPs & proxies**, add a proxy IP, and select it in the server.
+5. For Android browsers, click **Download Android Xray JSON** and import the file in **V2rayNG → + → Import config from file**. It blocks UDP/QUIC so browsers fall back to TCP.
+6. For a bare VLESS profile, copy the subscription link or scan the QR code.
+7. Connect. If a Cloudflare-hosted site fails, open **IPs & proxies**, add a Raw ProxyIP fallback, and select it in the server.
 
 **The manual route:** **Servers → New server**. The Easy setup card asks only:
 - **Where should V2rayNG connect?** Automatic, my domain, or a Cloudflare IP.
@@ -251,7 +270,7 @@ If you import a single link, these are the values it encodes:
 | Encryption | `none` |
 | Flow | empty |
 | Network | `ws` |
-| Path | your path, with `?ed=2048` |
+| Path | your secret path (early data is off by default for widest compatibility) |
 | TLS | on |
 | SNI | a hostname Cloudflare serves (never a bare IP) |
 | Host | same as SNI |
@@ -262,7 +281,7 @@ If you import a single link, these are the values it encodes:
 Example:
 
 ```
-vless://UUID@edge-host.workers.dev:443?encryption=none&security=tls&sni=edge-host.workers.dev&fp=chrome&alpn=http%2F1.1&type=ws&host=edge-host.workers.dev&path=%2Fapi%2Flive%3Fed%3D2048#Node
+vless://UUID@edge-host.workers.dev:443?encryption=none&security=tls&sni=edge-host.workers.dev&fp=chrome&alpn=http%2F1.1&type=ws&host=edge-host.workers.dev&path=%2Fapi%2Flive#Node
 ```
 
 When the address is an IP, **SNI and Host must remain the domain Cloudflare serves**. A bare IP in SNI produces Cloudflare errors 1003/1016/525.
@@ -273,11 +292,11 @@ When the address is an IP, **SNI and Host must remain the domain Cloudflare serv
 
 This is the **UDP/DNS** limitation, not the node. Telegram uses TCP; Chrome and many apps use **QUIC (UDP 443)** and **UDP DNS**, which a Cloudflare Worker cannot relay.
 
-On the phone:
+The reliable path is **Download Android Xray JSON** in the panel, then **V2rayNG → + → Import config from file**. It already blocks UDP/QUIC. If you use a bare VLESS link instead, configure the phone manually:
 
 1. **V2rayNG → Settings → DNS settings**
    - **Enable local DNS**: ON
-   - **Remote DNS**: `https://1.1.1.1/dns-query`
+   - **Remote DNS**: `https://cloudflare-dns.com/dns-query` or the panel’s copied DoH URL
    - **Domain strategy**: `IPIfNonMatch`
 2. **V2rayNG → Routing settings**
    - Enable **Block UDP 443** (QUIC)
@@ -296,19 +315,11 @@ If UDP-only apps (calls, games, some streaming) still fail, they need a UDP-capa
 
 A Worker cannot open TCP to Cloudflare-hosted destinations. The edge now supports three fallback paths, tried in order:
 
-1. **Direct** connection (normal sites).
-2. **Proxy IP** (`IPs & proxies → type Raw`), e.g. `204.11.2.93:443`. Used only when direct fails. The proxy IP sees the TLS SNI, so use one you trust.
-3. **NAT64 prefix** (server editor → NAT64 prefix), e.g. `2602:fc59:b0:64::`. The edge resolves the destination's IPv4 over DoH and connects through the public NAT64 gateway. Slower, and some gateways restrict traffic.
+1. **Direct** connection for normal sites.
+2. **Raw ProxyIP** (`IPs & proxies → type Raw ProxyIP (BPB)`), normally `host:443`, used only when direct dialing fails or the direct connection returns no data. The ProxyIP sees TLS SNI, timing, and volume, so use a provider you trust.
+3. **NAT64 prefix** (server editor → NAT64 prefix), used only after the prior paths fail. It needs a trusted, working `/96` provider prefix and can be slower.
 
-Verified through the clean IP `104.24.1.229`:
-
-| Path | example.com | cloudflare.com | GitHub | Google 204 |
-|---|---|---|---|---|
-| Proxy IP `204.11.2.93` | 200 | — | 200 | 204 |
-| NAT64 `2602:fc59:b0:64::` | 200 | 200 | 200 | 204 |
-| NAT64 `2a02:898:146:64::` | fails (gateway timeout) | fails | direct only | direct only |
-
-SOCKS5 and HTTP CONNECT upstreams are also supported. Set them under **IPs & proxies**, then select one in the server. These are optional; normal sites still go direct.
+SOCKS5 and HTTP CONNECT are separate upstream protocols. Select them only when your provider explicitly supplies that protocol and any required credentials. They are not BPB ProxyIP values.
 
 ## Private DNS (DoH) and self-service settings
 
