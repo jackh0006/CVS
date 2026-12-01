@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 const encoder = new TextEncoder();
 
 function toBase64Url(bytes) {

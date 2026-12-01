@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /**
  * Tiny i18n layer. English lives in this file (so the default never needs a
  * network round trip); other languages are static JSON files fetched once.

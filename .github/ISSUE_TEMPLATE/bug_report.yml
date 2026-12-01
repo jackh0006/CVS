@@ -1,0 +1,64 @@
+name: Bug report
+description: Something in CVS does not behave as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do **not** paste passwords, UUIDs, subscription tokens, panel URLs or API
+        tokens. For a security issue use *Security → Report a vulnerability*.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Release tag or commit (`git describe --tags --always`)
+      placeholder: v1.12.0
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Edge relay (traffic)
+        - Panel UI
+        - Installer
+        - Generated profile (Xray / sing-box / Clash)
+        - DNS / DoH
+        - WireGuard / WARP
+        - Documentation
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. …
+        2. …
+        3. …
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result
+      description: Error text, close codes, client name and version. Redact secrets.
+    validations:
+      required: true
+  - type: textarea
+    id: checks
+    attributes:
+      label: Checks you ran
+      placeholder: |
+        npm test
+        npm run check
+        local edge suite
+    validations:
+      required: false

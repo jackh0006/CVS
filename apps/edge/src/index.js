@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import { handleDoh } from '../../../packages/shared/src/doh.js';
 import { decodeEarlyData } from '../../../packages/shared/src/early-data.js';
 import { findSubscription } from '../../../packages/shared/src/tokens.js';

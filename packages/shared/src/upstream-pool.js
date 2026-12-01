@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /**
  * ProxyIP pool selection with per-isolate health memory.
  *

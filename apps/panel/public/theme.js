@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /* Applied before first paint so the saved theme/language never flashes. */
 (function () {
   var root = document.documentElement;

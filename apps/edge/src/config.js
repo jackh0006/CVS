@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 const CACHE_MS = 30000;
 let cached = null;
 let cachedAt = 0;

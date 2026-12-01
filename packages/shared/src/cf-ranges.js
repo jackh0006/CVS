@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /**
  * IP helpers used by both planes.
  * Cloudflare ranges: https://www.cloudflare.com/ips/ (refreshed 2026-11).

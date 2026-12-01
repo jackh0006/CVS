@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: MIT
 /**
  * CVS installer.
  *
@@ -109,6 +110,7 @@ function parseArgs(argv) {
     else if (arg === '--dry-run') out.flags.add('dry-run');
     else if (arg === '--save-secrets') out.flags.add('save-secrets');
     else if (arg === '--no-browser') out.flags.add('no-browser');
+    else if (arg === '--quick') { out.flags.add('quick'); out.flags.add('yes'); out.flags.add('no-browser'); }
     else if (arg === '--yes' || arg === '-y') out.flags.add('yes');
     else if (arg.startsWith('--password=')) out.values.password = arg.slice('--password='.length);
     else if (arg === '--password') out.values.password = argv[++i] || '';
@@ -152,6 +154,7 @@ Options:
   --yes, -y              Accept the smart default (non-interactive)
   --dry-run              Print the plan without creating or deploying anything
   --no-browser           Do not open the Cloudflare token page automatically
+  --quick                Non-interactive: update if installed, otherwise install
   --help                 Show this help
 
 Cloudflare authorization:
@@ -937,7 +940,11 @@ async function main() {
     detected.edges.forEach((e, i) => say(`  ${e.name} [${detected.edgeHealth[i]?.state || 'unknown'}] ${e.host}`));
   }
   if (!detected.panels.length && !detected.edges.length) ok('No existing panel/edge found');
-  const mode = await chooseMode(reg, detected, args);
+  // --quick is fully non-interactive: update an existing installation, or
+  // install when there is none. It never writes the password to disk.
+  const mode = args.flags.has('quick')
+    ? (reg.kvId && reg.edge?.name && (reg.panels || []).length ? 'update' : 'install')
+    : await chooseMode(reg, detected, args);
 
   const password = args.values.password || randomPassword();
   if (password.length < 12 || /[\r\n]/.test(password)) {

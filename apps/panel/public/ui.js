@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /**
  * Developer-only component guide (served at <panel>/ui when UI_GUIDE=1).
  * Renders every primitive in every state so a change can be eyeballed once.

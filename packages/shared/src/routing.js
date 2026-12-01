@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /**
  * Routing, DNS and geo-asset model shared by every generated client profile.
  *

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultNode, defaultState, normalizeState, validateState } from '../packages/shared/src/schema.js';

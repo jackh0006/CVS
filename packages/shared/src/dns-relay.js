@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /**
  * DNS-over-DoH helpers for the VLESS/Trojan UDP/53 path.
  *

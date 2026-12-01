@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /**
  * Single source of truth for the panel state and edge config.
  * No runtime dependencies; runs in Workers and Node 18+.

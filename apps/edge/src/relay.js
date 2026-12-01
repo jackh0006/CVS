@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import { connect } from 'cloudflare:sockets';
 import { formatIPv6, isBlockedDestination, isCfIp, isIpLiteral } from '../../../packages/shared/src/cf-ranges.js';
 import { buildTrojanUdpFrame, parseTrojan, parseTrojanUdpFrame } from '../../../packages/shared/src/trojan.js';

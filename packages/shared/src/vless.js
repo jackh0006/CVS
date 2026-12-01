@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /**
  * VLESS inbound parser (TCP command only).
  *

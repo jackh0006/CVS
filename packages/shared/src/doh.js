@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 const CORS = {
   'access-control-allow-origin': '*',
   'access-control-allow-methods': 'GET, POST, OPTIONS',

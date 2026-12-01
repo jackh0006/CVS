@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: MIT
 /**
  * Real-browser UI check (headless Chromium over CDP, no dependencies).
  *

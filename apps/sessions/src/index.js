@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 const COVER = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Juniper Studio</title><style>body{font:16px/1.6 system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh;background:#0e0f10;color:#e6edf7}main{text-align:center;padding:24px}h1{font-size:40px;margin:0 0 8px;letter-spacing:-.03em}p{color:#9aa3ad;margin:0}</style></head><body><main><h1>Juniper Studio</h1><p>Design &amp; engineering.</p></main></body></html>`;
 
 const SESSION_TTL_MS = 5 * 60 * 1000;

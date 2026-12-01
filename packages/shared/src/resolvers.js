@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /**
  * Which DNS resolvers may be used *through* the tunnel.
  *

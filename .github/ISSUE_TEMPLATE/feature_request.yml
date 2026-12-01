@@ -1,0 +1,34 @@
+name: Feature request
+description: Suggest a capability or a client fix
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does it solve?
+      description: Describe the real situation, not a predesigned solution.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behaviour
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Can this work on Cloudflare Workers?
+      description: Workers relay TCP and DNS/53 through DoH only. No UDP sockets, no QUIC.
+      options:
+        - Yes, within Workers limits
+        - No, needs a VPS
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+    validations:
+      required: false

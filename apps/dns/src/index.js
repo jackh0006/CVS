@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import { handleDoh } from '../../../packages/shared/src/doh.js';
 const DEFAULT_PATH = '/dns-query';
 const LEGACY_PATH = '/api/resolve';

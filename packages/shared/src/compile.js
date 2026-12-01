@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /**
  * Compiles one panel node into every supported client format, then compiles
  * the whole panel state into the edge's KV config.

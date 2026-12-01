@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import { connect } from 'cloudflare:sockets';
 import {
   addAudit,

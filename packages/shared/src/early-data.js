@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /**
  * Xray early data (the `?ed=` / `Sec-WebSocket-Protocol` payload).
  *

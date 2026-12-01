@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /**
  * Trojan request parsing (Workers-safe).
  *

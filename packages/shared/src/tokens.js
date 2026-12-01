@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /**
  * Secret comparison helpers shared by the edge and the panel.
  *

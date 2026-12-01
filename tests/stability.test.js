@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ConnectionGuard, MAX_TUNNEL_OPENS } from '../packages/shared/src/connection-guard.js';
