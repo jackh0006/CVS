@@ -2,6 +2,18 @@
 
 All notable changes are documented here.
 
+## 1.12.3 — 2026-12-01
+
+- **Restricted networks no longer abort the installer.** `cfApi` now catches
+  fetch errors and timeouts (8 s) and returns null, so listing Workers is
+  optional instead of fatal. Previously a blocked `api.cloudflare.com` stopped
+  the run with `✗ fetch failed` right after the version check.
+- A **404 from the panel** immediately after deploy is treated like the edge's
+  propagation window: it retries and reports "deployed; its URL did not answer
+  yet" instead of "unhealthy".
+- Verified with a clean clone plus a stubbed Wrangler: full `--quick` install
+  exits 0, a rerun keeps the same edge and panel, and the flow test covers both.
+
 ## 1.12.2 — 2026-12-01
 
 - **Fixed a crash introduced in 1.12.1**: the new edge helper called
