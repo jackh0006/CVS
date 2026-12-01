@@ -157,7 +157,44 @@ UI check: no console errors, no CSP violations, no overflow, contrast and target
   ≥ 400, no horizontal overflow, contrast ≥ WCAG AA, touch targets ≥ 44 px on
   mobile.
 
-## 8. Not verified here (say it plainly)
+## 8. Supply chain (OpenSSF Scorecard)
+
+Run with a maintainer token (the workflow keeps a partial result because
+`GITHUB_TOKEN` cannot read classic branch protection):
+
+```
+$ scorecard --repo=github.com/jackh0006/CVS --format json
+overall 5.9 / 10
+
+10  Binary-Artifacts       no binaries found
+10  Dangerous-Workflow     no dangerous patterns
+10  Dependency-Update-Tool update tool detected
+10  License                MIT
+10  Pinned-Dependencies    every action pinned by SHA
+10  SAST                   CodeQL
+10  Token-Permissions      least privilege
+10  Vulnerabilities        0 known
+ 4  Branch-Protection      protected, not maximal (solo maintainer)
+ 4  Security-Policy        policy present; GitHub profile has not linked it yet
+ 0  Code-Review            no second reviewer exists
+ 0  Signed-Releases        release assets are screenshots, not signed builds
+ 0  Maintained            repository is newer than 90 days
+ 0  Fuzzing / CII badge    not attempted
+```
+
+Repository settings applied through the API:
+
+| Setting | State |
+|---|---|
+| Secret scanning | enabled |
+| Secret scanning push protection | enabled |
+| Dependabot alerts + security updates | enabled |
+| Private vulnerability reporting | enabled |
+| Branch protection on `main` | required checks `test (20)`, `test (22)`, `Edge relay end-to-end (local)`; 1 approval for PRs; no force push; no deletion; conversation resolution; admin bypass kept so the owner can ship |
+| Actions | every `uses:` pinned by commit SHA with the tag in a comment |
+| Workflows | CI, CodeQL, dependency review, OpenSSF Scorecard (checksum-verified binary) |
+
+## 9. Not verified here (say it plainly)
 
 | Item | Why | How to check |
 |---|---|---|

@@ -22,6 +22,14 @@ All notable changes are documented here.
 - OpenSSF **Scorecard** workflow plus the existing CodeQL, dependency review and
   Dependabot (grouped, with Wrangler pinned deliberately).
 - CI now runs `node scripts/verify.mjs` and uploads the evidence artifact.
+- Every GitHub Action is pinned by commit SHA; CodeQL write scope moved to its
+  job; repository settings enabled secret scanning, push protection, Dependabot,
+  private vulnerability reporting and branch protection with required checks.
+- OpenSSF Scorecard: **5.9/10** on a new solo repository, with 8 checks at
+  10/10 (pinned dependencies, SAST, token permissions, vulnerabilities, licence,
+  dangerous workflow, binary artifacts, dependency updates). The remaining low
+  scores are structural (no second reviewer, no signed release binaries, repo
+  younger than 90 days) and are documented rather than gamed.
 
 ### Proof
 
