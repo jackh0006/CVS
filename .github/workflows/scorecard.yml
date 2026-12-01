@@ -6,6 +6,7 @@ on:
     - cron: '30 2 * * 1'
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions: read-all
 
@@ -15,30 +16,37 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       security-events: write
-      id-token: write
       contents: read
       actions: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
-      - name: Run analysis
-        uses: ossf/scorecard-action@v2.4.0
-        with:
-          results_file: results.sarif
-          results_format: sarif
-          publish_results: true
-          repo_token: ${{ secrets.GITHUB_TOKEN }}
+      # The upstream action image has had registry outages, so the official
+      # release binary is downloaded and verified by SHA-256 instead.
+      - name: Install scorecard (pinned, checksum verified)
+        run: |
+          curl -sSL --retry 3 -o scorecard.tgz \
+            https://github.com/ossf/scorecard/releases/download/v5.7.0/scorecard_5.7.0_linux_amd64.tar.gz
+          echo "3b08ec0a8681806c3e744ec9210742a502c7d66f06f25523b70f7128738235d3  scorecard.tgz" | sha256sum -c -
+          tar xzf scorecard.tgz scorecard
 
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
+      - name: Run analysis
+        env:
+          GITHUB_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./scorecard --repo=github.com/${{ github.repository }} --format sarif --output results.sarif
+
+      - name: Upload to code scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          sarif_file: results.sarif
+
+      - name: Keep the raw result
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: scorecard-results
           path: results.sarif
           retention-days: 5
-
-      - name: Upload to code scanning
-        uses: github/codeql-action/upload-sarif@v4
-        with:
-          sarif_file: results.sarif

@@ -12,4 +12,4 @@ jobs:
   review:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/dependency-review-action@v5
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5
