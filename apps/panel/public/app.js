@@ -2,14 +2,14 @@
 import { escapeHtml as esc } from './escape.js';
 import { df, direction, language, languages, nf, setLanguage, t } from './i18n.js';
 
-const VERSION = '1.12.3';
+const VERSION = '1.13.0';
 const BASE = location.pathname.replace(/\/index\.html$/, '').replace(/\/+$/, '');
 const root = document.getElementById('app');
 const app = {
   S: null, META: null, view: 'dashboard', edit: null, dirty: false,
   linkNodeId: null, linkArtifacts: null, linkWarnings: [],
   sessions: [], sessionTimer: null, usage: null, usageTimer: null,
-  online: true, palette: false, menuOpen: false
+  online: true, palette: false, menuOpen: false, warnings: []
 };
 
 const UI_KEY = 'cvs-ui';
@@ -373,6 +373,11 @@ function render() {
       </header>
       <main class="content" id="content" tabindex="-1">
         ${app.online ? '' : `<div class="notice warn" role="alert">${esc(t('toast.offline'))}</div>`}
+        ${(app.warnings && app.warnings.length) ? `<div class="notice warn" role="status">
+          <b>${esc(app.warnings.length === 1 ? 'Warning' : `${app.warnings.length} warnings`)}</b>
+          ${app.warnings.slice(0, 3).map((warning) => `<div style="margin-top:4px">${esc(warning)}</div>`).join('')}
+          ${app.warnings.length > 3 ? `<div style="margin-top:4px">…and ${app.warnings.length - 3} more</div>` : ''}
+        </div>` : ''}
         ${page()}
       </main>
     </div>
@@ -1308,7 +1313,11 @@ async function save(options = {}) {
     app.S = result.state;
     app.META = result.meta;
     app.dirty = false;
-    if (!options.silent) toast('Saved');
+    app.warnings = Array.isArray(result.warnings) ? result.warnings : [];
+    if (!options.silent) {
+      if (app.warnings.length) toast(app.warnings[0], 'warn');
+      else toast('Saved');
+    }
     return true;
   } catch (error) {
     if (error.status === 409) {
@@ -1328,7 +1337,11 @@ async function publish(options = {}) {
     app.S = result.state;
     app.META = result.meta;
     app.dirty = false;
-    if (!options.silent) toast(`Published ${result.routes} route(s), ${result.subscriptions} subscription(s).`);
+    app.warnings = Array.isArray(result.warnings) ? result.warnings : [];
+    if (!options.silent) {
+      if (app.warnings.length) toast(app.warnings[0], 'warn');
+      else toast(`Published ${result.routes} route(s), ${result.subscriptions} subscription(s).${result.closedSessions ? ` Closed ${result.closedSessions} live connection(s).` : ''}`);
+    }
     render();
   } catch (error) {
     const first = error.data && error.data.errors && error.data.errors[0] ? ` ${error.data.errors[0].message}` : '';
@@ -1341,6 +1354,7 @@ async function reload() {
   app.S = data.state;
   app.META = data.meta;
   app.dirty = false;
+  app.warnings = [];
   render();
 }
 
@@ -1839,7 +1853,7 @@ async function handleAction(action, el) {
   if (action === 'delete-node') {
     const node = app.S.nodes.find((n) => n.id === el.dataset.id);
     if (!node) return;
-    if (!confirm(`Delete node "${node.name}"? This cannot be undone.`)) return;
+    if (!confirm(`Delete server "${node.name}"?\n\nThe link stops working, and live connections through it are closed now. This cannot be undone.`)) return;
     app.S.nodes = app.S.nodes.filter((n) => n.id !== node.id);
     for (const user of app.S.users) {
       user.nodeIds = (user.nodeIds || []).filter((id) => id !== node.id);

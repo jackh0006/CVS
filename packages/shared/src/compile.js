@@ -824,6 +824,17 @@ export function buildEdgeConfig(state, at = Date.now()) {
   };
 }
 
+/**
+ * Paths that existed in the previously published edge config but not in the
+ * next one. Used to tear down live tunnels when a server is deleted or turned
+ * off, instead of waiting for the client to reconnect.
+ */
+export function revokedPaths(previous, next) {
+  const before = Object.keys(previous?.routes || {});
+  const after = new Set(Object.keys(next?.routes || {}));
+  return before.filter((path) => !after.has(path));
+}
+
 export function subscriptionBody(sub, format) {
   if (!sub) return null;
   if (format === 'xray-single') return { body: sub.xraySingle || '', type: 'application/json; charset=utf-8' };

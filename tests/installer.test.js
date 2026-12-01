@@ -71,8 +71,8 @@ test('edge probe results are classified instead of treated as a boolean', async 
   assert.equal(probeIsInconclusive({ state: 'propagating' }), true, 'a new hostname is not a failure');
   assert.equal(probeIsInconclusive({ state: 'unreachable' }), true);
   assert.equal(probeIsInconclusive({ state: 'healthy' }), false);
-  assert.equal(shouldRetryWithNewName({ state: 'error' }), true);
-  assert.equal(shouldRetryWithNewName({ state: 'propagating' }), false, 'never orphan a second Worker for propagation');
+  assert.equal(shouldRetryWithNewName({ state: 'error' }), false, 'a Worker error is never fixed by another name');
+  assert.equal(shouldRetryWithNewName({ state: 'propagating' }), false, 'never orphan a second Worker');
 
   const hint = explainEdgeHealth({ state: 'propagating', kind: 'cloudflare-404' }, 'orbit-1234.workers.dev');
   assert.match(hint, /propagate/);
@@ -85,4 +85,23 @@ test('the installer exposes quick and strict-health modes', () => {
   assert.match(installer, /--quick/);
   assert.match(installer, /persist\(\{ kvId \}\)/, 'state is saved as soon as the KV is known');
   assert.match(installer, /reportEdgeProbe/, 'an inconclusive probe does not abort the install');
+});
+
+test('no Worker enables nodejs_compat (its performance polyfill throws on the current runtime)', () => {
+  for (const app of ['edge', 'panel', 'dns', 'sessions']) {
+    const toml = text(`../apps/${app}/wrangler.toml.example`);
+    assert.doesNotMatch(toml, /nodejs_compat/i, `${app} must not request Node compatibility`);
+    assert.match(toml, /^compatibility_date = "/m, `${app} keeps a compatibility date`);
+  }
+});
+
+test('Worker sources import no Node built-ins', () => {
+  for (const app of ['edge', 'panel', 'dns', 'sessions']) {
+    const source = text(`../apps/${app}/src/index.js`);
+    assert.doesNotMatch(source, /from ['"]node:/, `${app} must stay runtime-neutral`);
+  }
+  const shared = ['trojan.js', 'vless.js', 'dns-relay.js', 'doh.js', 'cf-ranges.js', 'resolvers.js', 'upstream-pool.js'];
+  for (const file of shared) {
+    assert.doesNotMatch(text(`../packages/shared/src/${file}`), /from ['"]node:/, `${file} must stay runtime-neutral`);
+  }
 });

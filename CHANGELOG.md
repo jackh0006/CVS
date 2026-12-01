@@ -2,6 +2,55 @@
 
 All notable changes are documented here.
 
+## 1.13.0 — 2026-12-02
+
+### Fixed: every request to the edge returned `1101`
+
+The edge was the **only** Worker with `compatibility_flags = ["nodejs_compat"]`.
+Wrangler then injects the `@cloudflare/unenv-preset` polyfill, which runs this
+at module scope:
+
+```js
+globalThis.performance = performance;
+```
+
+On the current production runtime that assignment throws in strict mode, so the
+bundle failed at startup and **every** request answered `500 error code: 1101`.
+The edge uses no Node built-ins, so the flag is gone. The bundle drops from
+69.8 KiB to 64.5 KiB and contains no `unenv` code. Local e2e still passes 16/16.
+
+> Existing installs must redeploy the edge:
+> `git pull --ff-only && bash install.sh --mode update --yes`.
+
+### Fixed: a deleted or disabled server kept working
+
+Two reasons: an established WebSocket is never closed by a config change, and the
+edge cached the config for 30 s.
+
+- Publishing now compares the previous and next config, and **closes live
+  sessions whose path disappeared** through the session hub.
+- The config cache is **10 s**, so a new connection sees the removal quickly.
+- The delete dialog says that live connections will be closed.
+
+### New: `bash install.sh --doctor`
+
+Read-only diagnosis: resolves the edge/panel/DNS hostnames, checks whether they
+really point at Cloudflare or at a filtered/poisoned resolver, probes each
+Worker, reads the panel state and lists any **clean IP that is not a Cloudflare
+address** (a client connecting to one can never reach the Worker), and prints the
+exact `wrangler tail` command when a Worker throws.
+
+### Hardened
+
+- The edge never returns an opaque 1101 again: a config read/parse failure
+  answers `config-unavailable: <reason>` (503), an unexpected exception answers
+  `worker-error` (500) with a log line.
+- Non-Cloudflare clean IPs are now a validation warning, shown as a panel banner
+  and a toast (`159.246.55.127` was one of them).
+- The installer never deploys a second Worker for a runtime error; only a failed
+  `wrangler deploy` retries a name.
+- 113 unit tests.
+
 ## 1.12.3 — 2026-12-01
 
 - **Restricted networks no longer abort the installer.** `cfApi` now catches

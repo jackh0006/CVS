@@ -20,7 +20,7 @@ $ node scripts/verify.mjs --full
 
 CVS verification — 2026-12-01T14:38:46.341Z — Node v24.22.2
 
-PASS unit and golden tests                3577 ms  109 unit tests passed
+PASS unit and golden tests                3577 ms  113 unit tests passed
 PASS syntax, bundle literals, UI gate     2531 ms  UI check OK: 107 classes, 79 translation keys, no remote assets
 PASS installer dry-run                      92 ms  Output file:   /home/mhh06/CVS/.cvs-install.json
 PASS panel asset budget                      0 ms  55.5 KiB gzip of 350 KiB (9 files, 227 KiB raw)
@@ -34,7 +34,7 @@ PASS local edge end-to-end                3899 ms  16 end-to-end checks passed
 
 ```
 $ npm test
-ℹ tests 109
+ℹ tests 113
 ℹ pass 106
 ℹ fail 0
 ℹ duration_ms 3148.448465

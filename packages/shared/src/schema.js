@@ -4,7 +4,7 @@
  * No runtime dependencies; runs in Workers and Node 18+.
  */
 
-import { isIPv6, isIpLiteral, isValidHostname } from './cf-ranges.js';
+import { isCfIp, isIPv6, isIpLiteral, isValidHostname } from './cf-ranges.js';
 import { isValidUuid } from './vless.js';
 import { isStrongToken, tokenEntropyBits } from './tokens.js';
 
@@ -777,6 +777,8 @@ export function validateState(input, env = {}) {
       if (node.address.value && !isValidHostname(node.address.value)) err(errors, where, 'workers.dev address must be a valid hostname or empty (uses edge host).');
     } else if (!isIpLiteral(node.address.value)) {
       err(errors, where, 'IP address modes need a literal IPv4 or IPv6 address.');
+    } else if (!isCfIp(node.address.value)) {
+      warnings.push(`${node.name}: ${node.address.value} is not in Cloudflare's published ranges. A client that connects to it cannot reach this Worker; use "Automatic", a real Cloudflare IP, or a ProxyIP.`);
     }
 
     const defaultSni = node.address.mode === 'domain'
@@ -858,6 +860,7 @@ export function validateState(input, env = {}) {
     if (pool.addresses.length > LIMITS.addresses) err(errors, where, `At most ${LIMITS.addresses} addresses per pool.`);
     for (const address of pool.addresses) {
       if (!isIpLiteral(address)) err(errors, where, `Not an IP address: ${address}`);
+      else if (!isCfIp(address)) warnings.push(`${pool.name}: ${address} is not a Cloudflare IP, so a node using it will not connect.`);
     }
     if (new Set(pool.addresses).size !== pool.addresses.length) warnings.push(`${pool.name}: duplicate addresses were found.`);
   }

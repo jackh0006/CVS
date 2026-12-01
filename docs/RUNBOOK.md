@@ -142,8 +142,11 @@ below one request per page view.
 | `More than one account available` | Set `CLOUDFLARE_ACCOUNT_ID` and rerun. |
 | Edge serves old config | KV cache is 30 s; publish again and wait. |
 | ECH not working | No custom domain, client lacks ECH, no DoH, or the network blocks ECH. Keep a fallback. |
+| `curl <edge>` shows `config-unavailable: …` | The edge cannot read `edge:config` (KV binding or value) | Re-run `bash install.sh --mode update --yes`; if it persists, publish again from the panel. |
 | `Network connection lost` in local dev | Known Miniflare/wrangler dev socket-close issue. Not present in production. |
 | Long-lived WebSocket drops every ~20 min | Cloudflare runtime update grace period | Normal. Clients reconnect; keep auto-reconnect enabled. |
+| Every edge request returns `500 error code: 1101` | Installs before 1.13.0 enabled `nodejs_compat` on the edge; its performance polyfill throws at startup on the current runtime | `git pull --ff-only && bash install.sh --mode update --yes`. The flag is gone and the edge needs no Node APIs. Confirm with `bash install.sh --doctor`. |
+| A node was deleted but the tunnel still works | Existing WebSockets stay open and the edge cached the config for 30 s | From 1.13.0 the panel closes live sessions for removed paths and the cache is 10 s. Disconnect/reconnect the client to see the update immediately. |
 | Installer says `Edge … is unhealthy (404)` | A new `workers.dev` hostname can answer with Cloudflare's own 404 for ~30 s | The installer now retries for ~20 s and continues when Wrangler deployed successfully. If it persists, enable the workers.dev subdomain or attach a custom domain. `--strict-health` restores the old abort. |
 | Closing code `1001` under heavy DNS | DoH subrequest budget | Raise the budget or move to Paid (`0`). |
 

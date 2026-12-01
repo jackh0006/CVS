@@ -31,9 +31,12 @@ export function probeIsInconclusive(health) {
   return ['propagating', 'unreachable', 'unknown'].includes(health?.state);
 }
 
-/** True when a different Worker name could plausibly help. */
-export function shouldRetryWithNewName(health) {
-  return health?.state === 'error' || health?.state === 'unhealthy';
+/**
+ * A different Worker name never fixes a runtime error or propagation, and
+ * deploying one leaves an orphan. Only a failed `wrangler deploy` retries.
+ */
+export function shouldRetryWithNewName() {
+  return false;
 }
 
 export function explainEdgeHealth(health, host = '') {

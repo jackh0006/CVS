@@ -16,8 +16,10 @@ import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
+import { promises as dnsPromises } from 'node:dns';
 import { fileURLToPath } from 'node:url';
 import { buildEdgeConfig } from '../packages/shared/src/compile.js';
+import { isCfIp } from '../packages/shared/src/cf-ranges.js';
 import {
   classifyEdgeProbe,
   explainEdgeHealth,
@@ -120,6 +122,7 @@ function parseArgs(argv) {
     else if (arg === '--no-browser') out.flags.add('no-browser');
     else if (arg === '--quick') { out.flags.add('quick'); out.flags.add('yes'); out.flags.add('no-browser'); }
     else if (arg === '--strict-health') out.flags.add('strict-health');
+    else if (arg === '--doctor') out.flags.add('doctor');
     else if (arg === '--yes' || arg === '-y') out.flags.add('yes');
     else if (arg.startsWith('--password=')) out.values.password = arg.slice('--password='.length);
     else if (arg === '--password') out.values.password = argv[++i] || '';
@@ -165,6 +168,7 @@ Options:
   --no-browser           Do not open the Cloudflare token page automatically
   --quick                Non-interactive: update if installed, otherwise install
   --strict-health        Stop if the new Worker's URL does not answer yet
+  --doctor               Diagnose DNS, Workers, KV and clean IPs without changing anything
   --help                 Show this help
 
 Cloudflare authorization:
@@ -994,6 +998,111 @@ async function reportLeftovers(edgeRecord, panelList) {
   } catch {}
 }
 
+/**
+ * Read-only diagnosis of an existing installation: DNS resolution, whether the
+ * hostnames really point at Cloudflare, what each Worker answers, and whether
+ * the configured "clean IPs" are Cloudflare addresses at all.
+ */
+async function runDoctor(reg) {
+  const edgeHost = reg.edge?.host || '';
+  const panel = (reg.panels || [])[0];
+  const dnsBase = reg.dns?.url ? reg.dns.url.replace(/\/api\/resolve$/, '') : '';
+
+  say(`${C.bold}CVS doctor${C.reset}`);
+  say(`  Node ${process.versions.node} · Wrangler ${WRANGLER_VERSION}`);
+  say(`  Registry ${INSTALL_FILE}`);
+  say('');
+
+  const rows = [];
+  const inspect = async (label, host, probe) => {
+    if (!host) { rows.push({ label, host: '—', dns: 'not configured', result: '—' }); return; }
+    let addresses = [];
+    try {
+      addresses = (await dnsPromises.lookup(host, { all: true })).map((entry) => entry.address);
+    } catch {}
+    const cloudflare = addresses.some((address) => isCfIp(address));
+    const dnsText = addresses.length
+      ? `${addresses.slice(0, 2).join(', ')}${addresses.length > 2 ? '…' : ''}${cloudflare ? ' · Cloudflare' : ' · NOT Cloudflare'}`
+      : 'no DNS answer';
+    let result;
+    try {
+      result = await probe(host);
+    } catch (error) {
+      result = { text: `probe failed: ${error.message || error}`, state: 'unreachable', kind: 'network' };
+    }
+    rows.push({ label, host, dns: dnsText, result: result.text, state: result.state, kind: result.kind, cloudflare });
+  };
+
+  await inspect('edge', edgeHost, async (host) => {
+    const health = await checkEdge(host, { attempts: 2, delayMs: 800 });
+    const detail = health.status ? `HTTP ${health.status}` : 'no response';
+    return { text: `${health.state} · ${detail}${health.kind ? ` · ${health.kind}` : ''}`, state: health.state, kind: health.kind, status: health.status };
+  });
+  await inspect('panel', panel?.url ? new URL(panel.url).hostname : '', async (host) => {
+    const health = await checkPanel({ url: `https://${host}`, path: panel?.path || '' });
+    return { text: `${health.state} · HTTP ${health.status || '—'}`, state: health.state, status: health.status };
+  });
+  await inspect('dns', dnsBase ? new URL(dnsBase).hostname : '', async (host) => {
+    const response = await fetch(`https://${host}/`, { signal: AbortSignal.timeout(8000) });
+    return { text: `HTTP ${response.status}`, state: response.ok ? 'healthy' : 'unhealthy', status: response.status };
+  });
+
+  for (const row of rows) {
+    const state = row.state === 'healthy' ? C.green + 'ok' + C.reset : C.yellow + (row.state || '?') + C.reset;
+    say(`  ${row.label.padEnd(6)} ${String(row.host || '—').padEnd(46)} ${String(row.dns).padEnd(52)} ${state} ${row.result || ''}`);
+  }
+
+  // Extra context: the KV, and the clean IPs the panel would hand to a client.
+  say('');
+  say(`  KV     ${reg.kvId || '(none recorded)'}`);
+  if (reg.kvId) {
+    const raw = await kvGet(reg.kvId, 'panel:state');
+    if (raw) {
+      try {
+        const state = JSON.parse(raw);
+        const bad = [];
+        for (const node of state.nodes || []) {
+          if ((node.address?.mode === 'ip' || node.address?.mode === 'cfip') && node.address?.value && !isCfIp(node.address.value)) {
+            bad.push(`${node.name}: ${node.address.value}`);
+          }
+        }
+        for (const pool of state.ipPools || []) {
+          for (const address of pool.addresses || []) if (!isCfIp(address)) bad.push(`${pool.name}: ${address}`);
+        }
+        if (bad.length) {
+          warn('These addresses are not Cloudflare IPs, so a client that connects to them cannot reach the Worker:');
+          for (const entry of bad) say(`    ${entry}`);
+          say('  Fix: edit the server and choose "Automatic", or use a real Cloudflare IP.');
+        } else {
+          ok('Every configured clean IP is a Cloudflare address.');
+        }
+      } catch {}
+    }
+  }
+
+  say('');
+  const edgeRow = rows.find((row) => row.label === 'edge');
+  if (edgeRow && (!edgeRow.host || edgeRow.host === '—')) {
+    warn('No edge is recorded. Run: bash install.sh --quick');
+  } else if (edgeRow && edgeRow.state === 'healthy') {
+    ok('The edge is serving requests.');
+  } else if (edgeRow && edgeRow.kind === 'cloudflare-404') {
+    warn('Cloudflare answers for the edge hostname but not with the Worker.');
+    say('  Wait a minute, then re-run. If it persists: enable the workers.dev subdomain or attach a custom domain.');
+  } else if (edgeRow && edgeRow.state === 'error') {
+    fail('The edge Worker is deployed but throws on request.');
+    say('  If this install predates 1.13.0 it enabled nodejs_compat, whose performance');
+    say('  polyfill throws on the current runtime (every request becomes 1101). Redeploy:');
+    say('    bash install.sh --mode update --yes');
+    say('  Otherwise read the exception with:');
+    say(`    npx wrangler@${WRANGLER_VERSION} tail ${edgeRow.host.split('.')[0]} --config apps/edge/wrangler.generated.toml`);
+  } else if (edgeRow && edgeRow.host && edgeRow.host !== '—' && !edgeRow.cloudflare) {
+    warn('The edge hostname does not resolve to Cloudflare from this machine (DNS filtering or a proxy).');
+    say('  The Worker can still be fine; a client should use a real Cloudflare IP with this SNI, or DoH.');
+  }
+  say('');
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.flags.has('help')) return help();
@@ -1017,6 +1126,11 @@ async function main() {
     say(`  Mode:          ${args.values.mode || 'auto (detected after auth)'}`);
     say(`  Output file:   ${INSTALL_FILE}`);
     say('');
+    return;
+  }
+
+  if (args.flags.has('doctor')) {
+    await runDoctor(reg);
     return;
   }
 

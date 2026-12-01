@@ -2,7 +2,7 @@
 import { handleDoh } from '../../../packages/shared/src/doh.js';
 import { decodeEarlyData } from '../../../packages/shared/src/early-data.js';
 import { findSubscription } from '../../../packages/shared/src/tokens.js';
-import { loadConfig } from './config.js';
+import { configError, loadConfig } from './config.js';
 import { handleVless } from './relay.js';
 
 const HTML_HEADERS = {
@@ -142,8 +142,30 @@ async function trackSession(env, request, route, path, visible, limitBytes, serv
 
 export default {
   async fetch(request, env) {
+    try {
+      return await handle(request, env);
+    } catch (error) {
+      // Never let an exception surface as an opaque "1101".
+      console.error('[cvs] worker error:', error && error.stack ? error.stack : String(error));
+      return new Response('worker-error', {
+        status: 500,
+        headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }
+      });
+    }
+  }
+};
+
+async function handle(request, env) {
     const config = await loadConfig(env);
     if (!config) {
+      const reason = configError();
+      if (reason) {
+        console.error('[cvs] configuration unavailable:', reason);
+        return new Response(`config-unavailable: ${reason}`, {
+          status: 503,
+          headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }
+        });
+      }
       return new Response('Not found', { status: 404, headers: { 'cache-control': 'no-store' } });
     }
 
@@ -223,5 +245,4 @@ export default {
     }
 
     return notFound(config);
-  }
-};
+}

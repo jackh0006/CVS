@@ -220,3 +220,26 @@ test('new settings are validated, not silently accepted', () => {
   state.settings.localDnsAddress = '10.0.0.2';
   assert.equal(validateState(state, ENV).ok, true, JSON.stringify(validateState(state, ENV).errors));
 });
+
+test('deleting a server removes its route and reports the path as revoked', async () => {
+  const { buildEdgeConfig, revokedPaths } = await import('../packages/shared/src/compile.js');
+  const state = stateWith();
+  const path = state.nodes[0].transport.path;
+  const before = buildEdgeConfig(state);
+  assert.ok(before.routes[path], 'route exists before deletion');
+
+  const after = buildEdgeConfig({ ...state, nodes: [] });
+  assert.equal(after.routes[path], undefined, 'route is gone after deletion');
+  assert.deepEqual(revokedPaths(before, after), [path], 'the removed path is reported so live tunnels can be closed');
+  assert.deepEqual(revokedPaths(after, before), [], 'nothing is revoked when a path is added');
+});
+
+test('disabling a node also revokes its route', async () => {
+  const { buildEdgeConfig, revokedPaths } = await import('../packages/shared/src/compile.js');
+  const state = stateWith();
+  const path = state.nodes[0].transport.path;
+  const before = buildEdgeConfig(state);
+  const disabled = buildEdgeConfig({ ...state, nodes: [{ ...state.nodes[0], enabled: false }] });
+  assert.equal(disabled.routes[path], undefined);
+  assert.deepEqual(revokedPaths(before, disabled), [path]);
+});

@@ -9,7 +9,7 @@ import {
   nowIso,
   validateState
 } from '../../../packages/shared/src/schema.js';
-import { buildEdgeConfig, buildNodeArtifacts } from '../../../packages/shared/src/compile.js';
+import { buildEdgeConfig, buildNodeArtifacts, revokedPaths } from '../../../packages/shared/src/compile.js';
 import { isIpLiteral, isPrivateIp, isValidHostname } from '../../../packages/shared/src/cf-ranges.js';
 import {
   clearCookie,
@@ -260,6 +260,34 @@ async function saveState(env, next, expectedRev, action, detail) {
   return { state: next };
 }
 
+/**
+ * Close live tunnels whose route disappeared from the published config.
+ * The edge records each session's path in the hub, so a delete or disable can
+ * take effect immediately instead of when the client happens to reconnect.
+ */
+async function closeRevokedSessions(env, paths) {
+  if (!env.SESSION_HUB || !paths.length) return 0;
+  try {
+    const listResponse = await env.SESSION_HUB.fetch('https://hub/list');
+    if (!listResponse.ok) return 0;
+    const data = await listResponse.json();
+    const revoked = new Set(paths);
+    let closed = 0;
+    for (const session of data.sessions || []) {
+      if (!revoked.has(session.path)) continue;
+      await env.SESSION_HUB.fetch('https://hub/kill', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: session.id })
+      });
+      closed += 1;
+    }
+    return closed;
+  } catch {
+    return 0;
+  }
+}
+
 async function meta(env, state) {
   const edge = await env.CVS_KV.get('edge:config', 'json');
   return {
@@ -497,10 +525,12 @@ async function handleApi(request, env, sub, url) {
     if (!validation.ok) {
       return json({ error: 'Fix validation errors before publishing.', errors: validation.errors, warnings: validation.warnings }, 400);
     }
+    const previous = await env.CVS_KV.get('edge:config', 'json');
     const config = buildEdgeConfig(validation.state);
     // saveState() increments rev after this write, so publish the next revision.
     config.rev = validation.state.rev + 1;
     await env.CVS_KV.put('edge:config', JSON.stringify(config));
+    const closedSessions = await closeRevokedSessions(env, revokedPaths(previous, config));
     validation.state.lastPublishedAt = config.publishedAt;
     const result = await saveState(env, validation.state, validation.state.rev, 'publish', `Published ${Object.keys(config.routes).length} route(s).`);
     if (result.conflict) return json({ error: 'State changed while publishing. Try again.', state: result.state }, 409);
@@ -509,6 +539,7 @@ async function handleApi(request, env, sub, url) {
       publishedAt: config.publishedAt,
       routes: Object.keys(config.routes).length,
       subscriptions: Object.keys(config.subs).length,
+      closedSessions,
       state: result.state,
       meta: await meta(env, result.state),
       warnings: validation.warnings
