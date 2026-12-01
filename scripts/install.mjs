@@ -18,6 +18,12 @@ import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { buildEdgeConfig } from '../packages/shared/src/compile.js';
+import {
+  classifyEdgeProbe,
+  explainEdgeHealth,
+  probeIsInconclusive,
+  shouldRetryWithNewName
+} from '../packages/shared/src/health.js';
 import { addAudit, normalizeState } from '../packages/shared/src/schema.js';
 
 // Piping the installer into `head`/`less` should exit quietly, not throw EPIPE.
@@ -111,6 +117,7 @@ function parseArgs(argv) {
     else if (arg === '--save-secrets') out.flags.add('save-secrets');
     else if (arg === '--no-browser') out.flags.add('no-browser');
     else if (arg === '--quick') { out.flags.add('quick'); out.flags.add('yes'); out.flags.add('no-browser'); }
+    else if (arg === '--strict-health') out.flags.add('strict-health');
     else if (arg === '--yes' || arg === '-y') out.flags.add('yes');
     else if (arg.startsWith('--password=')) out.values.password = arg.slice('--password='.length);
     else if (arg === '--password') out.values.password = argv[++i] || '';
@@ -155,6 +162,7 @@ Options:
   --dry-run              Print the plan without creating or deploying anything
   --no-browser           Do not open the Cloudflare token page automatically
   --quick                Non-interactive: update if installed, otherwise install
+  --strict-health        Stop if the new Worker's URL does not answer yet
   --help                 Show this help
 
 Cloudflare authorization:
@@ -673,18 +681,34 @@ function saveInstall(reg) {
   return payload;
 }
 
-async function checkEdge(host) {
-  if (!host) return { state: 'unknown' };
-  try {
-    const response = await fetch(`https://${host}/`, { signal: AbortSignal.timeout(10000) });
-    const unconfigured = response.status === 404 && await response.text() === 'Not found';
-    return { state: response.ok || unconfigured ? 'healthy' : 'unhealthy', status: response.status };
-  } catch {
-    // Node's native fetch does not inherit proxy environment variables. A
-    // successful Wrangler deployment is still valid, but its HTTP probe is
-    // unverified when the process is intentionally routed through a proxy.
-    return { state: hasProxyRoute ? 'unknown' : 'unreachable' };
+/**
+ * Probe the edge with retries. A fresh workers.dev host answers 404 until its
+ * route exists; aborting on the first probe was rejecting good deployments.
+ */
+async function checkEdge(host, options = {}) {
+  if (!host) return { state: 'unknown', kind: 'no-host' };
+  const attempts = Number(process.env.CVS_HEALTH_ATTEMPTS) > 0 ? Number(process.env.CVS_HEALTH_ATTEMPTS) : (options.attempts || 8);
+  const delay = Number(process.env.CVS_HEALTH_DELAY_MS) >= 0 ? Number(process.env.CVS_HEALTH_DELAY_MS) : (options.delayMs ?? 2500);
+  let last = { state: 'unreachable', kind: 'network' };
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      const response = await fetch(`https://${host}/`, { signal: AbortSignal.timeout(8000) });
+      const contentType = response.headers.get('content-type') || '';
+      const body = await response.text();
+      const result = classifyEdgeProbe({ status: response.status, contentType, body });
+      if (result.state === 'healthy') return { ...result, status: response.status, attempts: attempt };
+      last = { ...result, status: response.status, attempts: attempt, snippet: body.slice(0, 60) };
+    } catch (error) {
+      last = {
+        state: hasProxyRoute ? 'unknown' : 'unreachable',
+        kind: 'network',
+        attempts: attempt,
+        error: String(error?.message || error).slice(0, 120)
+      };
+    }
+    if (attempt < attempts) await wait(delay);
   }
+  return last;
 }
 
 async function checkPanel(panel) {
@@ -729,7 +753,8 @@ async function deployEdge(name, kvId) {
   const result = await deploy(EDGE_CONFIG, 'Edge Worker');
   if (!result.ok) return { ok: false, name, host: '', url: '' };
   const host = result.url ? new URL(result.url).hostname : '';
-  await wait(2500);
+  say(`  ${C.dim}Waiting for ${host} to answer (workers.dev can take ~30 s)…${C.reset}`);
+  await wait(1000);
   const health = await checkEdge(host);
   return { ok: true, name, host, url: result.url, health };
 }
@@ -878,6 +903,70 @@ function printPanels(panels) {
   }
 }
 
+/**
+ * Deploy an edge and decide whether another name could help.
+ *
+ * Wrangler succeeding is the deployment signal. A 404 from Cloudflare on a
+ * brand-new workers.dev hostname is propagation, not failure, and must not
+ * trigger a second (orphaned) Worker.
+ */
+async function deployEdgeWithRetry({ kvId, args, detectedWorkers, attempts = 2, preferName = '' }) {
+  let deployed = null;
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    const name = preferName || args.values.edgeName || await newEdgeName(detectedWorkers);
+    deployed = await deployEdge(name, kvId);
+    if (deployed.name && !detectedWorkers.includes(deployed.name)) detectedWorkers.push(deployed.name);
+    if (!deployed.ok) {
+      warn(`Wrangler could not deploy ${name}; trying another name…`);
+      continue;
+    }
+    if (usableHealth(deployed.health) || probeIsInconclusive(deployed.health)) return deployed;
+    warn(`Edge ${name} answered ${deployed.health?.kind || deployed.health?.state} (HTTP ${deployed.health?.status || '—'}).`);
+    if (!shouldRetryWithNewName(deployed.health)) return deployed;
+    warn('That is a Worker-level failure, so a different name may help.');
+  }
+  return deployed;
+}
+
+function reportEdgeProbe(deployed, record, args) {
+  if (usableHealth(deployed.health)) return true;
+  warn(`Edge ${record.name} is deployed, but the HTTP probe is inconclusive.`);
+  say(`  ${explainEdgeHealth(deployed.health, record.host)}`);
+  if (args.flags.has('strict-health')) {
+    fail('--strict-health is set, so the installer stops here.');
+    say(`  Fix the hostname, then run: bash install.sh --mode update --yes`);
+    process.exit(1);
+  }
+  warn('Continuing: Wrangler deployed the Worker successfully. Re-run --mode update once the URL answers.');
+  return false;
+}
+
+/**
+ * Point out Workers that look like leftovers from an earlier attempt. The
+ * installer never deletes them automatically: some may be unrelated, and the
+ * account owner should decide.
+ */
+async function reportLeftovers(edgeRecord, panelList) {
+  try {
+    const workers = await listWorkers();
+    const keep = new Set([
+      edgeRecord?.name,
+      ...(panelList || []).map((panel) => panel.name),
+      hubName,
+      dnsServiceName
+    ].filter(Boolean));
+    const leftovers = workers.filter((name) => !keep.has(name) && (
+      /^[a-z]+-[0-9a-f]{10}$/.test(name) ||
+      /^(cvs|cv)-(edge|panel|dns|hub)-/.test(name) ||
+      name.startsWith('northline-')
+    ));
+    if (leftovers.length) {
+      warn(`Other Workers in this account look like earlier CVS attempts: ${leftovers.join(', ')}`);
+      say(`  ${C.dim}They are idle and cost nothing, but you can delete the ones you do not use in Cloudflare → Workers & Pages.${C.reset}`);
+    }
+  } catch {}
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.flags.has('help')) return help();
@@ -962,6 +1051,12 @@ async function main() {
   }
 
   const sameInstallation = mode !== 'fresh' && kvId === reg.kvId;
+  // Save what we know as soon as we know it, so a later failure cannot orphan
+  // the KV namespace or a deployed Worker.
+  const persist = (partial) => {
+    try { saveInstall({ ...reg, ...partial }); } catch {}
+  };
+  persist({ kvId });
   const previousName = (service) => {
     const file = join(ROOT, 'apps', service, 'wrangler.generated.toml');
     if (!sameInstallation || !existsSync(file)) return '';
@@ -1011,20 +1106,15 @@ async function main() {
       }
     }
     step(5, 7, 'Deploying a new edge…');
-    let deployed = null;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const name = args.values.edgeName || await newEdgeName(detected.workers);
-      deployed = await deployEdge(name, kvId);
-      if (deployed.ok && usableHealth(deployed.health)) break;
-      warn(`Edge ${name} is ${deployed.health?.state || 'unhealthy'} (${deployed.health?.status || 'no response'}).`);
-      if (attempt === 0) warn('Cloudflare may have quarantined that name; trying another fresh name…');
-    }
-    if (!deployed?.ok || !usableHealth(deployed.health)) {
-      fail('Could not deploy a healthy edge. Cloudflare may be blocking this account/Worker.');
+    const deployed = await deployEdgeWithRetry({ kvId, args, detectedWorkers: detected.workers, attempts: 2 });
+    if (!deployed?.ok) {
+      fail('Wrangler could not deploy the edge. The error above is from Cloudflare.');
       process.exit(1);
     }
     edge = { name: deployed.name, host: deployed.host };
+    persist({ kvId, edge });
     ok(`Edge: https://${edge.host}`);
+    reportEdgeProbe(deployed, edge, args);
 
     const panelName = args.values.panelName || randomWorkerName();
     let panelPath = args.values.panelPath || `/work/${randHex(8)}`;
@@ -1034,6 +1124,7 @@ async function main() {
     if (!panel.ok) process.exit(1);
     panels = [panel];
     newPassword = true;
+    persist({ kvId, edge, panels });
     await syncState(kvId, edge.host).catch(() => {});
   } else if (mode === 'update') {
     step(5, 7, 'Updating the existing edge…');
@@ -1042,17 +1133,22 @@ async function main() {
       process.exit(1);
     }
     let deployed = await deployEdge(edge.name, kvId);
-    if (!deployed.ok || !usableHealth(deployed.health)) {
-      warn(`Existing edge ${edge.name} is not healthy (${deployed.health?.state || 'unhealthy'}). Creating a fresh edge instead.`);
-      const name = await newEdgeName(detected.workers);
-      deployed = await deployEdge(name, kvId);
-      if (!deployed.ok || !usableHealth(deployed.health)) {
-        fail('Fresh edge is still unhealthy. Use --mode fresh or check Cloudflare account status.');
-        process.exit(1);
-      }
+    if (!deployed.ok) {
+      warn(`Wrangler could not update ${edge.name}; creating a fresh edge instead.`);
+      deployed = await deployEdgeWithRetry({ kvId, args, detectedWorkers: detected.workers, attempts: 2 });
+    } else if (shouldRetryWithNewName(deployed.health)) {
+      // Only a Worker-level failure justifies abandoning the known-good name.
+      warn(`Existing edge ${edge.name} returned ${deployed.health?.kind || deployed.health?.state}. Trying a fresh name…`);
+      deployed = await deployEdgeWithRetry({ kvId, args, detectedWorkers: detected.workers, attempts: 2 });
+    }
+    if (!deployed?.ok) {
+      fail('Wrangler could not deploy an edge.');
+      process.exit(1);
     }
     edge = { name: deployed.name, host: deployed.host };
+    persist({ kvId, edge });
     ok(`Edge: https://${edge.host}`);
+    reportEdgeProbe(deployed, edge, args);
 
     step(6, 7, 'Updating the existing panel code…');
     if (!panels.length) {
@@ -1062,6 +1158,7 @@ async function main() {
       if (!panel.ok) process.exit(1);
       panels = [panel];
       newPassword = true;
+      persist({ kvId, edge, panels });
     } else {
       const updated = [];
       for (const panel of panels) {
@@ -1074,23 +1171,20 @@ async function main() {
       }
       panels = updated;
       newPassword = args.flags.has('reset-password');
+      persist({ kvId, edge, panels });
     }
     await syncState(kvId, edge.host).catch(() => {});
   } else if (mode === 'new-edge') {
     step(5, 7, 'Creating a new edge while keeping the panel/data…');
-    let deployed = null;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const name = await newEdgeName(detected.workers);
-      deployed = await deployEdge(name, kvId);
-      if (deployed.ok && usableHealth(deployed.health)) break;
-      warn(`New edge ${name} is ${deployed.health?.state || 'unhealthy'}; trying another name…`);
-    }
-    if (!deployed?.ok || !usableHealth(deployed.health)) {
-      fail('Could not create a healthy edge. Cloudflare may be blocking this account.');
+    const deployed = await deployEdgeWithRetry({ kvId, args, detectedWorkers: detected.workers, attempts: 3 });
+    if (!deployed?.ok) {
+      fail('Wrangler could not deploy the new edge.');
       process.exit(1);
     }
     edge = { name: deployed.name, host: deployed.host };
+    persist({ kvId, edge });
     ok(`Edge: https://${edge.host}`);
+    reportEdgeProbe(deployed, edge, args);
 
     if (!panels.length) {
       const panel = await deployPanel(randomWorkerName(), `/work/${randHex(8)}`, edge.host, kvId, { setSecrets: true, password });
@@ -1161,6 +1255,8 @@ async function main() {
     writePrivateFile(secretPath, `Panel: ${panelLink(panels[0])}\nPassword: ${password}\n`);
     ok(`Password saved to ${secretPath} (mode 0600)`);
   }
+
+  await reportLeftovers(edge, panels);
 
   say('');
   say(`${C.green}${C.bold}Done — mode: ${mode}${C.reset}`);

@@ -144,6 +144,7 @@ below one request per page view.
 | ECH not working | No custom domain, client lacks ECH, no DoH, or the network blocks ECH. Keep a fallback. |
 | `Network connection lost` in local dev | Known Miniflare/wrangler dev socket-close issue. Not present in production. |
 | Long-lived WebSocket drops every ~20 min | Cloudflare runtime update grace period | Normal. Clients reconnect; keep auto-reconnect enabled. |
+| Installer says `Edge … is unhealthy (404)` | A new `workers.dev` hostname can answer with Cloudflare's own 404 for ~30 s | The installer now retries for ~20 s and continues when Wrangler deployed successfully. If it persists, enable the workers.dev subdomain or attach a custom domain. `--strict-health` restores the old abort. |
 | Closing code `1001` under heavy DNS | DoH subrequest budget | Raise the budget or move to Paid (`0`). |
 
 ## Monitoring

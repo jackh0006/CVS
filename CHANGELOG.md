@@ -2,6 +2,40 @@
 
 All notable changes are documented here.
 
+## 1.12.1 — 2026-12-01
+
+### The installer no longer rejects a healthy deployment
+
+A fresh `workers.dev` hostname can answer with Cloudflare's own 404 for up to a
+minute before its route exists. The installer probed once after 2.5 s, called
+that "unhealthy", deployed a second Worker under a new name, and then aborted —
+leaving an orphaned KV, DNS Worker and two edges behind.
+
+- The probe now retries for ~20 s (`CVS_HEALTH_ATTEMPTS`, `CVS_HEALTH_DELAY_MS`)
+  and classifies the response: cover page, the Worker's own 404 marker,
+  Cloudflare's propagating 404, a Worker error, or an unreachable host.
+- A propagation/unreachable result **no longer aborts** and no longer triggers a
+  second Worker name; only a Worker-level failure does. `--strict-health` keeps
+  the old "stop when it does not answer" behaviour.
+- The registry is written as soon as the KV exists and after every successful
+  edge/panel deploy, so a later failure cannot orphan resources.
+- When the hostname still does not answer, the installer prints an actionable
+  diagnosis (enable the workers.dev subdomain, attach a custom domain, check
+  logs) and continues, because Wrangler already deployed the Worker.
+- At the end it lists Workers that look like leftovers from earlier attempts so
+  they can be deleted in the dashboard.
+- New `packages/shared/src/health.js` with tests; 108 unit tests.
+
+### If you hit the old failure
+
+```bash
+git pull --ff-only
+bash install.sh --quick
+```
+
+It reuses the existing `CVS_KV` namespace and finishes the install. Delete the
+extra Workers the old run created (the installer lists them at the end).
+
 ## 1.12.0 — 2026-12-01
 
 ### One-command install

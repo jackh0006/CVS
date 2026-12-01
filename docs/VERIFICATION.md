@@ -20,7 +20,7 @@ $ node scripts/verify.mjs --full
 
 CVS verification — 2026-12-01T14:38:46.341Z — Node v24.22.2
 
-PASS unit and golden tests                3577 ms  106 unit tests passed
+PASS unit and golden tests                3577 ms  108 unit tests passed
 PASS syntax, bundle literals, UI gate     2531 ms  UI check OK: 107 classes, 79 translation keys, no remote assets
 PASS installer dry-run                      92 ms  Output file:   /home/mhh06/CVS/.cvs-install.json
 PASS panel asset budget                      0 ms  55.5 KiB gzip of 350 KiB (9 files, 227 KiB raw)
@@ -34,7 +34,7 @@ PASS local edge end-to-end                3899 ms  16 end-to-end checks passed
 
 ```
 $ npm test
-ℹ tests 106
+ℹ tests 108
 ℹ pass 106
 ℹ fail 0
 ℹ duration_ms 3148.448465
@@ -57,7 +57,7 @@ What the 106 tests cover:
 | `sessions.test.js` | 5 | list/kill/tombstone/traffic/usage |
 | `security.test.js` | 9 | constant-time compare, token entropy, SSRF guard, schema validation, expiry |
 | `xss.test.js` | 5 | escaping, attribute audit, cover HTML as text |
-| `installer.test.js` | 6 | template placeholders, Wrangler pin, 0600 files, gitignore, naming |
+| `installer.test.js` | 8 | template placeholders, Wrangler pin, 0600 files, gitignore, naming |
 | `branding.test.js` | 2 | default identity and migration |
 | `ui.test.js` | 6 | UI gate, neutral shell, theme bootstrap, fa parity, headers, version |
 | `bundle.test.js` | 2 | public-surface literals, neutral cover |

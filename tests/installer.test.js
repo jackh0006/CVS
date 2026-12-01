@@ -57,3 +57,32 @@ test('new Worker names are neutral and do not advertise the project', () => {
   assert.match(installer, /name\.startsWith\('cvs-edge-'\)/);
   assert.match(installer, /name\.startsWith\('cvs-panel-'\)/);
 });
+
+test('edge probe results are classified instead of treated as a boolean', async () => {
+  const { classifyEdgeProbe, probeIsInconclusive, shouldRetryWithNewName, explainEdgeHealth } = await import('../packages/shared/src/health.js');
+
+  assert.deepEqual(classifyEdgeProbe({ status: 200, contentType: 'text/html', body: '<h1>cover</h1>' }), { state: 'healthy', kind: 'cover' });
+  assert.deepEqual(classifyEdgeProbe({ status: 404, contentType: 'text/plain', body: 'Not found\n' }), { state: 'healthy', kind: 'unconfigured' });
+  assert.deepEqual(classifyEdgeProbe({ status: 404, contentType: 'text/html', body: '<html>cloudflare</html>' }), { state: 'propagating', kind: 'cloudflare-404' });
+  assert.deepEqual(classifyEdgeProbe({ status: 404, contentType: 'text/plain', body: 'nope' }), { state: 'propagating', kind: 'other-404' });
+  assert.equal(classifyEdgeProbe({ status: 502 }).state, 'error');
+  assert.equal(classifyEdgeProbe({ status: 0 }).state, 'unreachable');
+
+  assert.equal(probeIsInconclusive({ state: 'propagating' }), true, 'a new hostname is not a failure');
+  assert.equal(probeIsInconclusive({ state: 'unreachable' }), true);
+  assert.equal(probeIsInconclusive({ state: 'healthy' }), false);
+  assert.equal(shouldRetryWithNewName({ state: 'error' }), true);
+  assert.equal(shouldRetryWithNewName({ state: 'propagating' }), false, 'never orphan a second Worker for propagation');
+
+  const hint = explainEdgeHealth({ state: 'propagating', kind: 'cloudflare-404' }, 'orbit-1234.workers.dev');
+  assert.match(hint, /propagate/);
+  assert.match(hint, /workers\.dev subdomain|custom domain/);
+});
+
+test('the installer exposes quick and strict-health modes', () => {
+  const installer = text('../scripts/install.mjs');
+  assert.match(installer, /arg === '--strict-health'/);
+  assert.match(installer, /--quick/);
+  assert.match(installer, /persist\(\{ kvId \}\)/, 'state is saved as soon as the KV is known');
+  assert.match(installer, /reportEdgeProbe/, 'an inconclusive probe does not abort the install');
+});
