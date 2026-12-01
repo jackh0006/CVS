@@ -4,7 +4,7 @@ CVS is a self-hosted relay and control panel. Its threat model is documented in
 [`docs/THREAT-MODEL.md`](docs/THREAT-MODEL.md). This file explains how to report
 a problem and what is in scope.
 
-## Supported versions
+## Supported Versions
 
 | Version | Supported |
 |---|---|
@@ -12,7 +12,7 @@ a problem and what is in scope.
 | `main` | ✅ security fixes |
 | Older tags | ❌ upgrade to the latest release |
 
-## Reporting a vulnerability
+## Reporting a Vulnerability
 
 **Do not open a public issue** for anything that could expose credentials, panel
 paths, subscription tokens, UUIDs, or a network bypass.
@@ -32,7 +32,7 @@ Please include:
 Never include live passwords, UUIDs, subscription URLs, API tokens, or third-party
 data. Redact them.
 
-### What to expect
+### What to Expect
 
 | Step | Target |
 |---|---|
