@@ -2,6 +2,21 @@
 
 All notable changes are documented here.
 
+## 1.12.2 — 2026-12-01
+
+- **Fixed a crash introduced in 1.12.1**: the new edge helper called
+  `newEdgeName`, which only existed inside `main`, so `--quick` stopped with
+  `newEdgeName is not defined` after deploying the hub and DNS Worker. The
+  helper now receives the name generator explicitly.
+- Added `tests/installer-flow.test.js`: a stubbed Wrangler runs the full
+  `--quick` install and a rerun, and asserts that exactly **one** edge is
+  deployed, that an unanswered hostname does not abort, and that the rerun
+  keeps the same edge and panel. This would have caught both the crash and the
+  orphaned-Worker behaviour.
+- The panel probe now retries and reports "deployed, URL did not answer yet"
+  instead of "unhealthy".
+- `CVS_STATE_DIR` keeps the install registry outside the checkout for tests.
+
 ## 1.12.1 — 2026-12-01
 
 ### The installer no longer rejects a healthy deployment

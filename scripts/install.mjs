@@ -37,8 +37,10 @@ for (const stream of [process.stdout, process.stderr]) {
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const EDGE_DIR = join(ROOT, 'apps', 'edge');
 const PANEL_DIR = join(ROOT, 'apps', 'panel');
-const INSTALL_FILE = join(ROOT, '.cvs-install.json');
-const LEGACY_INSTALL_FILE = join(ROOT, '.cv-install.json');
+// CVS_STATE_DIR keeps the install registry out of the checkout (tests, CI).
+const STATE_DIR = process.env.CVS_STATE_DIR ? resolve(process.env.CVS_STATE_DIR) : ROOT;
+const INSTALL_FILE = join(STATE_DIR, '.cvs-install.json');
+const LEGACY_INSTALL_FILE = join(STATE_DIR, '.cv-install.json');
 const EDGE_CONFIG = join(EDGE_DIR, 'wrangler.generated.toml');
 const PANEL_CONFIG = join(PANEL_DIR, 'wrangler.generated.toml');
 
@@ -771,8 +773,18 @@ async function deployPanel(name, path, edgeHost, kvId, options = {}) {
   }
   if (url) {
     await wait(1500);
-    const health = await checkPanel({ url, path });
-    if (!usableHealth(health)) warn(`Panel ${name} is ${health.state}; open it to check.`);
+    let health = await checkPanel({ url, path });
+    for (let attempt = 0; attempt < 3 && !usableHealth(health); attempt++) {
+      await wait(1500);
+      health = await checkPanel({ url, path });
+    }
+    if (!usableHealth(health)) {
+      if (probeIsInconclusive(health)) {
+        warn(`Panel ${name} is deployed; its URL did not answer yet. Open it in a moment.`);
+      } else {
+        warn(`Panel ${name} returned HTTP ${health.status || '—'}; open it to check.`);
+      }
+    }
   }
   return { ok: true, name, path, url };
 }
@@ -910,10 +922,13 @@ function printPanels(panels) {
  * brand-new workers.dev hostname is propagation, not failure, and must not
  * trigger a second (orphaned) Worker.
  */
-async function deployEdgeWithRetry({ kvId, args, detectedWorkers, attempts = 2, preferName = '' }) {
+async function deployEdgeWithRetry({ kvId, args, detectedWorkers, attempts = 2, preferName = '', nextName }) {
+  if (typeof nextName !== 'function') {
+    throw new Error('deployEdgeWithRetry needs a nextName() generator');
+  }
   let deployed = null;
   for (let attempt = 0; attempt < attempts; attempt++) {
-    const name = preferName || args.values.edgeName || await newEdgeName(detectedWorkers);
+    const name = preferName || args.values.edgeName || await nextName();
     deployed = await deployEdge(name, kvId);
     if (deployed.name && !detectedWorkers.includes(deployed.name)) detectedWorkers.push(deployed.name);
     if (!deployed.ok) {
@@ -1106,7 +1121,7 @@ async function main() {
       }
     }
     step(5, 7, 'Deploying a new edge…');
-    const deployed = await deployEdgeWithRetry({ kvId, args, detectedWorkers: detected.workers, attempts: 2 });
+    const deployed = await deployEdgeWithRetry({ kvId, args, detectedWorkers: detected.workers, attempts: 2, nextName: () => newEdgeName(detected.workers) });
     if (!deployed?.ok) {
       fail('Wrangler could not deploy the edge. The error above is from Cloudflare.');
       process.exit(1);
@@ -1135,11 +1150,11 @@ async function main() {
     let deployed = await deployEdge(edge.name, kvId);
     if (!deployed.ok) {
       warn(`Wrangler could not update ${edge.name}; creating a fresh edge instead.`);
-      deployed = await deployEdgeWithRetry({ kvId, args, detectedWorkers: detected.workers, attempts: 2 });
+      deployed = await deployEdgeWithRetry({ kvId, args, detectedWorkers: detected.workers, attempts: 2, nextName: () => newEdgeName(detected.workers) });
     } else if (shouldRetryWithNewName(deployed.health)) {
       // Only a Worker-level failure justifies abandoning the known-good name.
       warn(`Existing edge ${edge.name} returned ${deployed.health?.kind || deployed.health?.state}. Trying a fresh name…`);
-      deployed = await deployEdgeWithRetry({ kvId, args, detectedWorkers: detected.workers, attempts: 2 });
+      deployed = await deployEdgeWithRetry({ kvId, args, detectedWorkers: detected.workers, attempts: 2, nextName: () => newEdgeName(detected.workers) });
     }
     if (!deployed?.ok) {
       fail('Wrangler could not deploy an edge.');
@@ -1176,7 +1191,7 @@ async function main() {
     await syncState(kvId, edge.host).catch(() => {});
   } else if (mode === 'new-edge') {
     step(5, 7, 'Creating a new edge while keeping the panel/data…');
-    const deployed = await deployEdgeWithRetry({ kvId, args, detectedWorkers: detected.workers, attempts: 3 });
+    const deployed = await deployEdgeWithRetry({ kvId, args, detectedWorkers: detected.workers, attempts: 3, nextName: () => newEdgeName(detected.workers) });
     if (!deployed?.ok) {
       fail('Wrangler could not deploy the new edge.');
       process.exit(1);
