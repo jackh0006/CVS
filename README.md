@@ -15,7 +15,7 @@ The panel is the **control plane**. The edge Worker is the **data plane**. They 
 
 ---
 
-## Taste it in 60 seconds
+## Quick start
 
 ```bash
 git clone https://github.com/jackh0006/CVS.git
@@ -24,40 +24,37 @@ npx wrangler@4.70.0 login
 bash install.sh
 ```
 
-Already have the folder? Skip the clone:
-
-```bash
-cd /home/mhh06/CVS
-git fetch --tags
-git pull
-npx wrangler@4.70.0 login
-bash install.sh
-```
-
-If `login` says you are already logged in, that is fine — continue. If the installer asks for a token, press **Enter** to use browser login.
-
-The installer creates the KV namespace, deploys the edge, panel, DNS Worker, and private session hub, sets the panel password, and prints your **panel link**:
+The installer creates the KV namespace, deploys the edge, panel, DNS Worker and session hub, sets a generated password, and prints your panel link:
 
 ```
 Panel
-  https://cvs-panel-8f3a1c.<your-subdomain>.workers.dev/c-4d9e2a7b1c8f6305/
+  https://juniper-8f3a1c.<your-subdomain>.workers.dev/work/4d9e2a7b1c8f6305/
 
 Password
   <generated>
 
 Edge host
-  cvs-edge-2b7c9d.<your-subdomain>.workers.dev
+  juniper-2b7c9d.<your-subdomain>.workers.dev
 ```
 
-Then:
+Then, in the panel:
 
-1. Open the panel link and sign in.
-2. Click **Create my server**.
-3. The panel creates the server, the user, publishes it, and opens **Your V2rayNG link**.
-4. For V2rayNG-only use, copy the subscription link or scan the QR code.
-5. For Android browsers and all-app VPN use, click **Download Android VPN-ready Xray JSON**, import it in V2rayNG, select **Xray + VPN mode**, and accept the Android VPN prompt.
+1. **Home → Create my server.** It picks a random path, a UUID, TLS and port 443, publishes, and opens the link page.
+2. Pick the format:
+   - **Xray JSON array** for v2rayNG / v2rayN / MahsaNG / Streisand (many ready configs in one file, including Best Ping and chain variants),
+   - **sing-box** for Karing / Hiddify / NekoBox / husi,
+   - **Clash** for Mihomo / Clash Verge Rev / FlClash / Stash,
+   - **Base64 or single link** for anything else.
+3. Import it, reconnect, done.
 
-That is the whole loop. No manual node/user/publish steps.
+### What you get
+
+- **Many configs from one setup:** Worker address, every saved clean IP, each port you enable, IPv4/IPv6, VLESS and Trojan, Best Ping and chain variants — all in one Xray JSON array with `remarks`.
+- **Routing and DNS** inside every profile: domestic bypass (Iran/China/Russia), LAN direct, ad/malware/phishing/adult/miner/QUIC blocking, sanction bypass through an anti-sanction DoH, custom rules, optional local DNS for bypass domains.
+- **DPI resistance:** TLS fragment profiles (Low→Severe/Custom), direct “worker-less” configs that survive a blocked workers.dev, extra TLS/HTTP ports, ECH, uTLS fingerprints, camouflage reverse proxy.
+- **DNS that works:** the edge answers UDP/53 through DoH with a subrequest budget; profiles resolve DNS in the core over non-Cloudflare resolvers (8.8.8.8 / 9.9.9.9).
+- **ProxyIP pool** for Cloudflare-hosted sites, with health tracking and a latency test page.
+- **Panel extras:** client compatibility table, FAQ/troubleshooting, clean-IP scanner generator, exit-IP check, settings export/reset.
 
 ## Update without rebuilding your setup
 
@@ -69,6 +66,16 @@ bash install.sh --mode update --yes
 ```
 
 This updates the DNS Worker, session hub, edge, and panel while retaining the existing KV data, secret panel path, panel password, users, UUIDs, subscriptions, and profile URLs. Use `--reset-password` only when you intentionally want to rotate the panel password.
+
+**What users must do after upgrading to 1.8.0:**
+
+1. **Re-download the profile once.** The edge changed how DNS is handled, and the generated Xray/sing-box/Clash profiles changed with it. In the panel, open **Your V2rayNG link** and either refresh the subscription or download **Android VPN-ready Xray JSON** again.
+2. **Existing UUIDs, paths and subscription tokens keep working.** No client needs a new link; only the profile contents should be refreshed.
+3. **V2rayNG:** re-import the refreshed Xray JSON, or keep the plain link (DNS now works through the tunnel). Reconnect.
+4. **Karing / sing-box / Clash:** pull the subscription again so the new QUIC/DNS rules apply.
+5. If you rotated anything, use **Users → Edit → Regenerate token** (it now publishes immediately and kills the old link).
+
+Nothing else is required to *keep* browsing; the edge is backwards compatible with the old profiles.
 
 ---
 
@@ -127,11 +134,14 @@ These are properties of Cloudflare Workers, not bugs:
 
 | Limitation | Consequence |
 |---|---|
-| **TCP only** | No UDP, QUIC, WireGuard, Hysteria, TUIC, Telegram calls, or game traffic. |
+| **TCP + DNS/53 only** | VLESS/Trojan UDP is accepted **only** for destination port 53 and is answered through DoH. QUIC, WireGuard, Hysteria, TUIC, Telegram calls and game traffic still cannot work. |
+| **No UDP sockets** | The DNS relay is an HTTPS (TCP) call to a DoH resolver, not a real UDP socket. It cannot carry arbitrary UDP payloads. |
+| **Private destinations are refused** | Loopback, RFC1918, link-local, multicast and cloud-metadata addresses (including `::ffff:127.0.0.1` and `64:ff9b::a00:1` forms) are closed with `1008`. |
 | **Cloudflare terminates TLS** | Cloudflare can see the VLESS header (destination, UUID, path), timing, and volume. HTTPS content is still end-to-end encrypted to the destination. ECH hides your domain from the ISP, not from Cloudflare. |
 | **Outbound to Cloudflare IPs is blocked** | Sites hosted behind Cloudflare need a **Raw ProxyIP** fallback, NAT64, or a real SOCKS5/HTTP relay. A Raw ProxyIP can see SNI, timing, and traffic volume; HTTPS content remains encrypted end-to-end. |
 | **100k requests/day (Free)** | One WebSocket connection = one request. Realistically 2–3 users. Every reconnect counts. |
-| **10 ms CPU/invocation (Free)** | Sustained high throughput can hit Error 1102. Workers Paid ($5/mo) gives far more headroom. |
+| **10 ms CPU/invocation (Free)** | Sustained high throughput can hit Error 1102 (`exceededCpu`). Workers Paid gives 30 s CPU by default and up to 5 min. |
+| **50 subrequests/request (Free)** | The DoH relay counts one subrequest per uncached DNS query. The edge stops at a configurable budget (default 40), answers from cache, then closes cleanly with `1001` so the client reconnects with a fresh budget. |
 | **No mux** | The edge does not implement Xray's smux. Generated configs disable mux. |
 | **`workers.dev` cannot use ECH** | ECH requires a zone on Cloudflare. Add a custom domain for the strongest stealth. |
 | **Long-lived TLS is visible** | A persistent, high-volume TLS session to a CDN is statistically unusual. ECH hides the name, not the shape. |
@@ -196,7 +206,7 @@ Windows also has `install.cmd` and `install.ps1`. The installer pins **Wrangler 
 CVS_WRANGLER_VERSION=latest node scripts/install.mjs
 ```
 
-The installer first **detects what already exists** — from `.cvs-install.json`, your Cloudflare account (`cvs-panel-*`, `cvs-edge-*`), and a live health check — then offers the right choices:
+The installer first **detects what already exists** — from `.cvs-install.json`, your Cloudflare account (legacy `cvs-panel-*` / `cvs-edge-*` names, plus the neutral names it creates now), and a live health check — then offers the right choices:
 
 1. **Update** the existing panel and edge, keeping data and the panel password *(recommended when both are healthy)*.
 2. Keep the panel, create a **new edge**, and point the panel at it *(recommended when the edge is unhealthy)*.
@@ -211,14 +221,16 @@ On a first run it just installs. Example output:
 Installation complete.
 
 Panel
-  https://cvs-panel-1a2b3c.username.workers.dev/c-9f8e7d6c5b4a3210/
+  https://juniper-1a2b3c.username.workers.dev/work/9f8e7d6c5b4a3210/
 
 Password (new)
   Xk7Qm2Np9Rt4Vw8Y
 
 Edge host
-  cvs-edge-9c8b7a.username.workers.dev
+  willow-9c8b7a.username.workers.dev
 ```
+
+New deployments use neutral `word-<hex>` Worker names, so the public hostname does not advertise the project. Upgrades keep your existing names. The install registry, generated TOML files and the optional `cvs-secrets.txt` are written with mode `0600`.
 
 If Cloudflare is not logged in, the installer opens `wrangler login`. For automation, set `CLOUDFLARE_API_TOKEN` with **Workers Scripts:Edit**, **Workers KV Storage:Edit**, and **Account Settings:Read** permissions.
 
@@ -292,24 +304,33 @@ When the address is an IP, **SNI and Host must remain the domain Cloudflare serv
 
 ## Chrome/Android apps fail, but Telegram works
 
-This is the **UDP/DNS** limitation, not the node. Telegram uses TCP; Chrome and many apps use **QUIC (UDP 443)** and **UDP DNS**, which a Cloudflare Worker cannot relay.
+There were two separate bugs. Both are fixed in 1.8.0:
 
-The reliable path is **Download Android VPN-ready Xray JSON** in the panel, then **V2rayNG → + → Import config from file → Core: Xray → Mode: VPN**. Accept Android’s VPN prompt. The profile blocks UDP/QUIC and includes local SOCKS (10808) and HTTP (10809) fallback listeners. If you use a bare VLESS link instead, configure the phone manually:
+1. **The edge refused every UDP command.** V2rayNG's default Remote DNS is plain UDP `1.1.1.1`/`8.8.8.8`, and VPN mode forwards DNS as UDP. The old edge closed the WebSocket, so names never resolved. Telegram worked only because it dials hard-coded IPs. The edge now accepts **VLESS/Trojan UDP only for destination port 53**, relays each DNS message to a DoH resolver, and returns `[2-byte length][answer]` frames. Every other UDP destination is refused immediately with close code `1008`, so clients fail fast instead of stalling.
+2. **The generated Xray profile had no DNS path.** `settings.udp` was `false`, DNS was blocked with the rest of UDP, and `routeOnly` kept the locally resolved (often poisoned) IP. The Xray profile now uses `udp: true`, answers port 53 from the core's DoH resolver, rejects QUIC and other UDP, and sniffs the real hostname (`routeOnly: false`) so the edge resolves it.
 
-1. **V2rayNG → Settings → DNS settings**
-   - **Enable local DNS**: ON
-   - **Remote DNS**: `https://cloudflare-dns.com/dns-query` or the panel’s copied DoH URL
-   - **Domain strategy**: `IPIfNonMatch`
-2. **V2rayNG → Routing settings**
-   - Enable **Block UDP 443** (QUIC)
-   - Keep **Bypass LAN** on
-3. **Android → Network & Internet → Private DNS**: **Off** (or Automatic)
-4. **Chrome → Privacy → Use secure DNS**: **Off** (or Automatic)
-5. Stop/start V2rayNG. Test `https://www.google.com` or `https://github.com` in incognito.
+What still cannot work: **UDP other than DNS/53** (QUIC, WireGuard, games, Telegram calls). That is a Workers platform limit, not a setting.
 
-Do **not** test `example.com` — it is itself hosted on Cloudflare, so a direct Worker cannot reach it. That is expected.
+### Recommended setup (works on every client)
 
-If UDP-only apps (calls, games, some streaming) still fail, they need a UDP-capable VPS; a Worker cannot do UDP.
+| Client | What to do |
+|---|---|
+| **V2rayNG, plain link** | Import the link, keep default settings, choose **Core: Xray**, **Mode: VPN**. DNS now works through the tunnel. |
+| **V2rayNG, Xray JSON** | Download **Android VPN-ready Xray JSON**, import it, keep **Core: Xray** and **Mode: VPN**. |
+| **Karing / sing-box / Clash Meta** | Import the subscription. DNS is resolved by the client core (DoH), QUIC is rejected. |
+| **Desktop** | Use the sing-box / Clash / Xray profile; TUN is opt-in because it needs root. |
+
+Verify the important bits:
+
+1. **V2rayNG → Settings → DNS settings**: Remote DNS is the panel's DoH URL (`https://<edge>/dns-query`) or `https://cloudflare-dns.com/dns-query`; **Block UDP 443 / QUIC** is on.
+2. **Android → Network & Internet → Private DNS**: **Off** (or Automatic). A Worker cannot serve DoT on port 853.
+3. **Chrome → Privacy → Use secure DNS**: **Automatic** (or Off). Let the VPN handle DNS.
+4. Stop/start the client, then open `https://www.google.com` and `https://github.com` in an incognito tab.
+5. QUIC fallback check: Chrome should reach sites within about a second even though UDP/443 is refused. If a site hangs, UDP blocking is off in the client.
+
+Do **not** test `example.com` — it is hosted on Cloudflare, so a direct Worker cannot reach it. Add a Raw ProxyIP, a SOCKS5/HTTP relay, or a NAT64 prefix if you need Cloudflare-hosted destinations.
+
+The full device-by-device checklist (V2rayNG VPN with the Xray JSON, V2rayNG with a plain link and default settings, Karing, desktop, DNS leak and QUIC fallback checks, Telegram, 5-minute download) is in **[docs/DEVICE-MATRIX.md](docs/DEVICE-MATRIX.md)**.
 
 ---
 
@@ -386,6 +407,34 @@ If the panel password is lost, delete the `panel:auth` key from the KV namespace
 Cloudflare enables ECH by default on Free zones. Client support varies; recent Xray/v2rayNG and sing-box releases are the best bet. Always keep a non-ECH fallback node.
 
 ---
+
+## Free plan vs Workers Paid
+
+| | Free | Paid |
+|---|---|---|
+| Requests/day | 100,000 | no limit |
+| CPU per request | 10 ms | 30 s default (up to 5 min) |
+| Subrequests per request | 50 (1,000 internal) | 10,000 (up to 10M) |
+| Simultaneous connections | 6 while waiting for headers | same |
+
+A single WebSocket is one request, so the request count is rarely the bottleneck. **CPU and subrequests are.** For sustained heavy use, Workers Paid is recommended: hardware limits on an idle proxy are small, but a busy 5-minute download keeps the isolate hot.
+
+After upgrading, raise the limits in the generated edge config and redeploy:
+
+```toml
+# apps/edge/wrangler.generated.toml
+[limits]
+cpu_ms = 30_000        # default on Paid; up to 300_000
+subrequests = 10_000   # default on Paid; up to 10_000_000
+```
+
+Then set **Setup → DoH queries per connection** to `0` (no guard) or a high number, because the subrequest allowance is no longer 50.
+
+Symptoms of hitting a limit:
+
+- **Error 1102 / `exceededCpu`** in Cloudflare → CPU limit. Lower throughput, disable Fragment/ECH on high-volume nodes, or move to Paid.
+- **Clean `1001` close followed by an immediate reconnect** → the DoH subrequest budget was reached. That is the designed behaviour on Free.
+- **Error 1027** → the daily request limit. Wait for the UTC reset or upgrade.
 
 ## Why no VPS?
 
@@ -470,10 +519,69 @@ State lives in **one KV key** (`panel:state`) plus the compiled **`edge:config`*
 ## Development
 
 ```bash
-npm test                         # 18 unit tests, no dependencies
-node --check apps/panel/public/app.js
+npm test                         # 99 unit tests, no dependencies
+npm run check                    # node --check on every JS file
 npx wrangler@4.70.0 dev --config apps/panel/wrangler.test.toml --local
 ```
+
+### Local end-to-end check (no Cloudflare account)
+
+The edge can be exercised against `wrangler dev --local` with a deterministic
+mock DoH resolver. It verifies the TCP relay, the UDP/53 DNS relay, UDP
+rejection, UUID rejection and the cover site:
+
+```bash
+# 1. Build a local edge config (prints path, UUID and token)
+node scripts/local-edge-check.mjs config /tmp/cvs-edge.json
+
+# 2. Seed local KV and start the edge
+npx wrangler@4.70.0 kv key put edge:config --binding CVS_KV --local \
+  --persist-to .wrangler/state --path /tmp/cvs-edge.json \
+  -c apps/edge/wrangler.local.toml
+npx wrangler@4.70.0 dev --local --port 8787 --persist-to .wrangler/state \
+  -c apps/edge/wrangler.local.toml
+
+# 3. In a second shell
+node scripts/local-edge-check.mjs run
+```
+
+Expected output:
+
+```
+PASS  wrong path returns the cover/404 page
+PASS  cover site is served at /
+PASS  subscription token is served
+PASS  unknown subscription token gets the 404 page
+PASS  TCP relay returns the VLESS header and upstream data
+PASS  UDP/53 DNS is answered through DoH
+PASS  Trojan CONNECT relays TCP
+PASS  Trojan UDP associate answers DNS/53 through DoH
+PASS  200 queries on one connection end with a clean 1001 close
+PASS  reconnect after the graceful close gets a fresh budget
+PASS  early data (Sec-WebSocket-Protocol) is decoded before the first frame
+PASS  Xray DoH resolvers are not Cloudflare-hosted
+PASS  sing-box remote DoH resolver is not Cloudflare-hosted
+PASS  Clash nameserver is not Cloudflare-hosted
+PASS  UDP to a non-53 port is refused
+PASS  unknown UUID is refused
+
+16/16 checks passed
+```
+
+The TCP check dials `8.8.8.8:53` and speaks DNS-over-TCP; the DNS checks use a
+local mock resolver, so the result does not depend on public DNS or your ISP.
+The local config sets a 6-query DoH budget so the graceful-close path is
+exercised in a few seconds; production defaults to 40.
+
+### CPU benchmark
+
+```bash
+node scripts/bench-relay.mjs
+```
+
+Reports ops/sec, ns/op and ms/MB for VLESS header parsing, DNS framing and
+16 KiB chunk pass-through. It measures JavaScript only; WebSocket framing and
+TLS happen in the runtime.
 
 For local dev, create `apps/panel/.dev.vars`:
 
@@ -505,6 +613,16 @@ The panel and edge can share local KV state with `--persist-to /tmp/cvs-state`.
 | ECH not negotiated | Custom domain required; client must support ECH; use DoH; some networks block ECH. Keep a fallback node. |
 
 ---
+
+## Cloudflare terms and account safety
+
+CVS is a self-hosted relay that runs on **your own** Cloudflare account. You are responsible for how you use that account.
+
+- Cloudflare publishes service-specific terms for the Developer Platform: <https://www.cloudflare.com/service-specific-terms-developer-platform/>, together with the applicable subscription agreement (<https://www.cloudflare.com/terms/>).
+- Those terms let Cloudflare limit, throttle or suspend an account for undue burden on the network or for attempts to get around usage limits. Whether a given relay is acceptable is Cloudflare's call, not this project's. **We do not claim that it is allowed, and we do not claim that it is forbidden.**
+- Practical precautions: use a **separate Cloudflare account** from anything you care about, keep volume low, do not resell access, do not run public or multi-tenant proxies, and keep a non-Cloudflare fallback (VPS) ready.
+- The platform limits that shape this design are documented in [Honest limitations](#honest-limitations): 100k requests/day and 10 ms CPU on Free, 50 subrequests per request, six simultaneous connections, TCP only, and no outbound TCP to Cloudflare ranges.
+- Nothing here hides your account from Cloudflare. If that matters to you, a Worker is the wrong tool.
 
 ## Legal
 

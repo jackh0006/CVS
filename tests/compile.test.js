@@ -7,8 +7,10 @@ import {
   validateState
 } from '../packages/shared/src/schema.js';
 import {
+  buildClashConfig,
   buildEdgeConfig,
   buildNodeArtifacts,
+  buildSingboxConfig,
   buildSubscriptions,
   buildVlessLink,
   buildXrayConfig,
@@ -26,7 +28,7 @@ function stateWithNode(node, extra = {}) {
 
 test('builds a standard V2rayNG VLESS link', () => {
   const state = normalizeState(defaultState(ENV), ENV);
-  const node = defaultNode(state.settings);
+  const node = defaultNode(state.settings, { transport: { type: 'ws', path: '/api/live', earlyData: 2048 } });
   node.name = 'EU stealth';
   const uuid = node.auth.uuids[0];
   const link = buildVlessLink(node, uuid, state);
@@ -91,7 +93,7 @@ test('emits Clash, sing-box, and Xray artifacts', () => {
 
 test('early data is appended without breaking the route path', () => {
   const state = normalizeState(defaultState(ENV), ENV);
-  const node = defaultNode(state.settings);
+  const node = defaultNode(state.settings, { transport: { type: 'ws', path: '/api/live', earlyData: 2048 } });
   assert.equal(pathWithEarlyData(node), '/api/live?ed=2048');
   node.transport.path = '/custom?x=1';
   assert.equal(pathWithEarlyData(node), '/custom?x=1&ed=2048');
@@ -99,7 +101,7 @@ test('early data is appended without breaking the route path', () => {
 
 test('builds a published edge config and subscriptions', () => {
   const state = normalizeState(defaultState(ENV), ENV);
-  const node = defaultNode(state.settings);
+  const node = defaultNode(state.settings, { transport: { type: 'ws', path: '/api/live', earlyData: 2048 } });
   node.name = 'Node one';
   state.nodes.push(node);
   state.users.push({
@@ -146,7 +148,7 @@ test('compiles custom CDN, IPv6, fallback, TFO, DNS and chain proxy', () => {
   assert.match(link, /@cdn\.example\.com:443/);
 
   const xray = JSON.parse(buildXrayConfig(state.nodes, state));
-  assert.ok(xray.dns.servers.includes('https://dns.example.com/api/resolve'));
+  assert.ok(xray.dns.servers.some((server) => server.address === 'https://dns.example.com/api/resolve'));
   assert.equal(xray.dns.queryStrategy, 'UseIPv4');
   const out = xray.outbounds.find((item) => item.tag === node.name);
   assert.equal(out.streamSettings.sockopt.tcpFastOpen, true);
@@ -168,6 +170,86 @@ test('compiles the global daily relay limit into bytes', () => {
   state.settings.dailyLimitGiB = 2.5;
   assert.equal(buildEdgeConfig(state).settings.dailyLimitBytes, 2684354560);
 });
+
+test('the DoH subrequest budget is published to the edge', () => {
+  const state = normalizeState(defaultState(ENV), ENV);
+  assert.equal(buildEdgeConfig(state).settings.dohBudget, 40, 'Free-plan-safe default');
+  state.settings.dohSubrequestBudget = 0;
+  assert.equal(buildEdgeConfig(state).settings.dohBudget, 0, '0 means no guard (Paid)');
+  state.settings.dohSubrequestBudget = 9000;
+  assert.equal(buildEdgeConfig(state).settings.dohBudget, 9000);
+});
+
+test('Xray profile answers DNS locally, rejects QUIC and sniffs the real name', () => {
+  const state = normalizeState(defaultState(ENV), ENV);
+  const node = defaultNode(state.settings, { transport: { type: 'ws', path: '/api/live', earlyData: 2048 } });
+  state.nodes.push(node);
+  const config = JSON.parse(buildXrayConfig(state.nodes, state));
+
+  const socks = config.inbounds.find((inbound) => inbound.tag === 'socks-in');
+  assert.equal(socks.settings.udp, true, 'tun2socks needs UDP so DNS can reach the core');
+  assert.equal(socks.sniffing.routeOnly, false, 'the edge must resolve the sniffed name');
+  assert.equal(socks.sniffing.enabled, true);
+
+  const tags = config.routing.rules.map((rule) => rule.outboundTag);
+  const dnsIndex = config.routing.rules.findIndex((rule) => rule.port === '53');
+  const udpIndex = config.routing.rules.findIndex((rule) => rule.network === 'udp' && rule.port === '443');
+  const anyUdpIndex = config.routing.rules.findIndex((rule) => rule.network === 'udp' && !rule.port);
+  assert.ok(dnsIndex >= 0 && dnsIndex < udpIndex && udpIndex < anyUdpIndex, 'DNS must be matched before QUIC/UDP blocks');
+  assert.equal(config.routing.rules[dnsIndex].outboundTag, 'dns-out');
+  assert.equal(config.routing.rules[udpIndex].outboundTag, 'block');
+  assert.ok(tags.includes('block'));
+  assert.ok(config.outbounds.some((outbound) => outbound.tag === 'dns-out' && outbound.protocol === 'dns'));
+  assert.deepEqual(config.dns.servers.map((server) => server.address), ['https://8.8.8.8/dns-query']);
+  assert.equal(config.dns.tag, undefined, 'DNS queries must use the proxy outbound, not leak direct');
+});
+
+test('sing-box and Clash profiles block UDP/QUIC and sniff domains', () => {
+  const state = normalizeState(defaultState(ENV), ENV);
+  state.nodes.push(defaultNode(state.settings, { transport: { type: 'ws', path: '/api/live', earlyData: 0 } }));
+
+  const sing = JSON.parse(buildSingboxConfig(state.nodes, state));
+  assert.ok(sing.outbounds.some((outbound) => outbound.type === 'block' && outbound.tag === 'block'));
+  assert.ok(sing.route.rules.some((rule) => rule.protocol === 'quic' && rule.outbound === 'block'));
+  assert.ok(sing.route.rules.some((rule) => rule.network === 'udp' && rule.port === 443));
+  assert.equal(sing.inbounds[0].sniff, true);
+
+  const clash = buildClashConfig(state.nodes, state);
+  assert.match(clash, /sniffer:\n  enable: true/);
+  assert.match(clash, /enhanced-mode: redir-host/);
+  state.settings.fakeDns = true;
+  assert.match(buildClashConfig(state.nodes, state), /enhanced-mode: fake-ip/);
+  state.settings.fakeDns = false;
+  assert.match(clash, /AND,\(\(NETWORK,UDP\),\(DST-PORT,443\)\),REJECT/);
+  assert.match(clash, /- NETWORK,UDP,REJECT/);
+  assert.match(clash, /proxy-server-nameserver/);
+});
+
+test('the TUN inbound is opt-in and never breaks desktop imports by default', () => {
+  const state = normalizeState(defaultState(ENV), ENV);
+  state.nodes.push(defaultNode(state.settings, { transport: { type: 'ws', path: '/api/live', earlyData: 0 } }));
+  assert.equal(JSON.parse(buildSingboxConfig(state.nodes, state)).inbounds.some((inbound) => inbound.type === 'tun'), false);
+  assert.doesNotMatch(buildClashConfig(state.nodes, state), /^tun:/m);
+
+  state.settings.clientTun = true;
+  const sing = JSON.parse(buildSingboxConfig(state.nodes, state));
+  const tun = sing.inbounds.find((inbound) => inbound.type === 'tun');
+  assert.ok(tun);
+  assert.equal(tun.auto_route, true);
+  assert.equal(tun.strict_route, true);
+  assert.equal(tun.stack, 'mixed');
+  assert.ok(sing.route.rules.some((rule) => rule.protocol === 'dns' && rule.action === 'hijack-dns'));
+  assert.match(buildClashConfig(state.nodes, state), /^tun:\n  enable: true/m);
+});
+
+test('the private DoH URL is never used as the in-tunnel resolver', () => {
+  const state = normalizeState(defaultState(ENV), ENV);
+  state.settings.remoteDns = `https://${state.settings.edgeHost}/dns-query`;
+  state.nodes.push(defaultNode(state.settings, { transport: { type: 'ws', path: '/api/live', earlyData: 0 } }));
+  const config = JSON.parse(buildXrayConfig(state.nodes, state));
+  assert.equal(config.dns.servers.includes(state.settings.remoteDns), false, 'that would loop through the relay answering it');
+});
+
 
 test('compiles the private DNS path and rejects conflicts', () => {
   const state = normalizeState(defaultState(ENV), ENV);
@@ -221,8 +303,8 @@ test('validation catches unsafe or impossible combinations', () => {
   assert.equal(result.ok, false);
   assert.ok(result.errors.some((e) => /plain-HTTP/.test(e.message)));
 
-  const a = defaultNode(state.settings, { name: 'A' });
-  const b = defaultNode(state.settings, { name: 'B' });
+  const a = defaultNode(state.settings, { name: 'A', transport: { type: 'ws', path: '/api/same', earlyData: 0 } });
+  const b = defaultNode(state.settings, { name: 'B', transport: { type: 'ws', path: '/api/same', earlyData: 0 } });
   result = validateState({ ...state, nodes: [a, b] }, ENV);
   assert.equal(result.ok, false);
   assert.ok(result.errors.some((e) => /already used/.test(e.message)));

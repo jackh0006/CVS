@@ -15,3 +15,44 @@ test('edge and panel templates use the CVS KV binding', () => {
   assert.match(text('../apps/edge/wrangler.toml.example'), /binding = "CVS_KV"/);
   assert.match(text('../apps/panel/wrangler.toml.example'), /binding = "CVS_KV"/);
 });
+
+test('the installer pins one Wrangler version everywhere', () => {
+  const installer = text('../scripts/install.mjs');
+  const pkg = JSON.parse(text('../package.json'));
+  assert.match(installer, /const WRANGLER_VERSION = process\.env\.CVS_WRANGLER_VERSION \|\| '(4\.70\.\d+)';/);
+  const pin = /const WRANGLER_VERSION = process\.env\.CVS_WRANGLER_VERSION \|\| '(4\.70\.\d+)';/.exec(installer)[1];
+  assert.match(installer, new RegExp(`wrangler@\\$\\{WRANGLER_VERSION\\}`));
+  assert.match(installer, /reported\[1\] !== WRANGLER_VERSION/, 'the binary that runs must match the pin');
+  for (const [name, command] of Object.entries(pkg.scripts)) {
+    for (const match of command.matchAll(/wrangler@([0-9.]+)/g)) {
+      assert.equal(match[1], pin, `${name} uses wrangler@${match[1]}`);
+    }
+  }
+});
+
+test('no secret is written to disk unless explicitly requested', () => {
+  const installer = text('../scripts/install.mjs');
+  assert.match(installer, /if \(newPassword && args\.flags\.has\('save-secrets'\)\)/);
+  assert.match(installer, /writePrivateFile\(secretPath/);
+  assert.match(installer, /writePrivateFile\(INSTALL_FILE/);
+  assert.match(installer, /function writePrivateFile[\s\S]*?mode: 0o600/);
+  // The password is only printed when it was just generated or explicitly reset.
+  assert.match(installer, /Password unchanged\. Existing panel secrets were kept\./);
+});
+
+test('generated config and install files are gitignored', () => {
+  const ignore = text('../.gitignore');
+  for (const pattern of ['.cvs-install.json', 'cvs-secrets.txt', 'wrangler.generated.toml', '.dev.vars', '.env']) {
+    assert.ok(ignore.split('\n').some((line) => line.trim() === pattern || line.trim().endsWith(pattern)), `${pattern} ignored`);
+  }
+});
+
+test('new Worker names are neutral and do not advertise the project', () => {
+  const installer = text('../scripts/install.mjs');
+  assert.match(installer, /function randomWorkerName/);
+  assert.doesNotMatch(installer, /`cvs-edge-\$\{randHex/);
+  assert.doesNotMatch(installer, /`cvs-panel-\$\{randHex/);
+  // Legacy names are still detected so upgrades keep working.
+  assert.match(installer, /name\.startsWith\('cvs-edge-'\)/);
+  assert.match(installer, /name\.startsWith\('cvs-panel-'\)/);
+});

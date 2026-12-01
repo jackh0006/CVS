@@ -1,11 +1,28 @@
 import { connect } from 'cloudflare:sockets';
+import { formatIPv6, isBlockedDestination, isCfIp, isIpLiteral } from '../../../packages/shared/src/cf-ranges.js';
+import { buildTrojanUdpFrame, parseTrojan, parseTrojanUdpFrame } from '../../../packages/shared/src/trojan.js';
+import {
+  DEFAULT_DOH_URL,
+  DnsFrameReader,
+  DnsRelay,
+  frameDnsPacket
+} from '../../../packages/shared/src/dns-relay.js';
+import {
+  DEFAULT_EXTERNAL_BUDGET,
+  FREE_INTERNAL_SUBREQUESTS,
+  SubrequestBudget
+} from '../../../packages/shared/src/doh-budget.js';
+import { ConnectionGuard } from '../../../packages/shared/src/connection-guard.js';
+import { upstreamPool } from '../../../packages/shared/src/upstream-pool.js';
 
 const MAX_HEADER_BYTES = 16384;
 const MAX_QUEUED_BYTES = 8 * 1024 * 1024;
-const CONNECT_TIMEOUT_MS = 5000;
+const CONNECT_TIMEOUT_MS = 2500;
 const DNS_TIMEOUT_MS = 4000;
-const DNS_TTL_MS = 5 * 60 * 1000;
-const DNS_CACHE = new Map();
+const DNS_MAX_PENDING = 32;
+const DNS_PORT = 53;
+const VLESS_RESPONSE_HEADER = new Uint8Array([0, 0]);
+
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -27,16 +44,10 @@ function uuidBytes(uuid) {
 }
 
 function sameUuid(a, b) {
-  if (!a || !b) return false;
+  if (!a || !b || a.length !== 16 || b.length !== 16) return false;
   let diff = 0;
   for (let i = 0; i < 16; i++) diff |= a[i] ^ b[i];
   return diff === 0;
-}
-
-function ipv6(bytes) {
-  const groups = [];
-  for (let i = 0; i < 8; i++) groups.push(((bytes[i * 2] << 8) | bytes[i * 2 + 1]).toString(16));
-  return groups.join(':');
 }
 
 function parseIPv4(value) {
@@ -103,7 +114,14 @@ function nat64Map(ipv4, prefix) {
   base[13] = v4[1];
   base[14] = v4[2];
   base[15] = v4[3];
-  return ipv6(base);
+  return formatIPv6(base);
+}
+
+/** Pick one raw ProxyIP from the pool, skipping recently failed entries. */
+export function pickUpstream(route) {
+  const pool = Array.isArray(route.upstreams) && route.upstreams.length ? route.upstreams : null;
+  if (!pool) return route.upstream || null;
+  return upstreamPool.pick(pool);
 }
 
 function indexOfBytes(haystack, needle) {
@@ -191,24 +209,19 @@ class SocketReader {
 }
 
 async function resolveIPv4(host, dohUrl) {
-  const cached = DNS_CACHE.get(host);
-  if (cached && cached.until > Date.now()) return cached.ip;
-  const base = dohUrl || 'https://cloudflare-dns.com/dns-query';
+  const base = dohUrl || DEFAULT_DOH_URL;
   const url = `${base}${base.includes('?') ? '&' : '?'}name=${encodeURIComponent(host)}&type=A`;
   try {
     const response = await fetch(url, {
       headers: { accept: 'application/dns-json' },
-      signal: AbortSignal.timeout(DNS_TIMEOUT_MS)
+      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(DNS_TIMEOUT_MS) : undefined
     });
     if (!response.ok) return '';
     const data = await response.json();
     const answer = Array.isArray(data.Answer)
       ? data.Answer.find((row) => row && row.type === 1 && parseIPv4(row.data))
       : null;
-    if (!answer) return '';
-    if (DNS_CACHE.size > 256) DNS_CACHE.clear();
-    DNS_CACHE.set(host, { ip: answer.data, until: Date.now() + DNS_TTL_MS });
-    return answer.data;
+    return answer ? answer.data : '';
   } catch {
     return '';
   }
@@ -286,19 +299,42 @@ async function connectHttp(upstream, host, port) {
 
 async function openDestination(host, port, route) {
   let lastError = null;
+  const upstream = pickUpstream(route);
+  // Cloudflare refuses Worker sockets to its own ranges. When the client asked
+  // for a Cloudflare IP directly, skip the doomed direct dial instead of
+  // burning the whole connect timeout, unless the operator opted in.
+  const cloudflareTarget = isIpLiteral(host) && isCfIp(host) && !route.allowCf;
 
-  try {
-    return { socket: await connectSocket(host, port), viaProxyIp: false };
-  } catch (error) {
-    lastError = error;
-  }
-
-  const upstream = route.upstream;
-  if (upstream && upstream.type === 'raw') {
+  if (!cloudflareTarget) {
     try {
-      return { socket: await connectSocket(upstream.host, Number(upstream.port) || 443), viaProxyIp: true };
+      return { socket: await connectSocket(host, port), viaProxyIp: false };
     } catch (error) {
       lastError = error;
+    }
+  }
+
+  if (upstream && upstream.type === 'raw') {
+    try {
+      const socket = await connectSocket(upstream.host, Number(upstream.port) || 443);
+      upstreamPool.mark(upstream.id, true);
+      return { socket, viaProxyIp: true };
+    } catch (error) {
+      upstreamPool.mark(upstream.id, false);
+      lastError = error;
+      // One retry with another pool member keeps a single dead ProxyIP from
+      // breaking the connection.
+      const pool = Array.isArray(route.upstreams) ? route.upstreams : [];
+      const alternative = upstreamPool.alternative(pool, upstream.id);
+      if (alternative) {
+        try {
+          const socket = await connectSocket(alternative.host, Number(alternative.port) || 443);
+          upstreamPool.mark(alternative.id, true);
+          return { socket, viaProxyIp: true };
+        } catch (retryError) {
+          upstreamPool.mark(alternative.id, false);
+          lastError = retryError;
+        }
+      }
     }
   }
 
@@ -325,6 +361,7 @@ async function openDestination(host, port, route) {
         target = await resolveIPv4(host, route.dohUrl);
         if (!target) throw new Error('nat64 dns failed');
       }
+      if (isBlockedDestination(target)) throw new Error('nat64 target blocked');
       const mapped = nat64Map(target, route.nat64);
       if (!mapped) throw new Error('nat64 prefix invalid');
       return { socket: await connectSocket(mapped, port) };
@@ -336,7 +373,10 @@ async function openDestination(host, port, route) {
   throw lastError || new Error('destination unreachable');
 }
 
-function parseHeader(buffer, uuids) {
+/**
+ * Parse a VLESS request. `udp` is true for command 2 (UDP associate).
+ */
+function parseVlessRequest(buffer, uuids) {
   if (buffer.length < 18) return { status: 'more' };
   if (buffer[0] !== 0) return { status: 'bad' };
   const incoming = buffer.subarray(1, 17);
@@ -350,7 +390,8 @@ function parseHeader(buffer, uuids) {
   if (addonLength > 512) return { status: 'bad' };
   const cmdIndex = 18 + addonLength;
   if (buffer.length < cmdIndex + 4) return { status: 'more' };
-  if (buffer[cmdIndex] !== 1) return { status: 'bad' };
+  const command = buffer[cmdIndex];
+  if (command !== 1 && command !== 2) return { status: 'bad' };
 
   const port = (buffer[cmdIndex + 1] << 8) | buffer[cmdIndex + 2];
   if (!port) return { status: 'bad' };
@@ -373,37 +414,98 @@ function parseHeader(buffer, uuids) {
     if (/[\s/]/.test(host)) return { status: 'bad' };
   } else if (atype === 3) {
     if (buffer.length < start + 16) return { status: 'more' };
-    host = ipv6(buffer.subarray(start, start + 16));
+    host = formatIPv6(buffer.subarray(start, start + 16));
     addressLength = 16;
   } else {
     return { status: 'bad' };
   }
 
   const headerLength = start + addressLength;
-  return { status: 'ok', host, port, payload: buffer.subarray(headerLength) };
+  return { status: 'ok', udp: command === 2, host, port, payload: buffer.subarray(headerLength) };
 }
 
 function blockedPort(port, route) {
-  if (port === 25) return true;
+  if (port === 0 || port === 25) return true;
   if (Array.isArray(route.blockPorts) && route.blockPorts.includes(port)) return true;
   if (Array.isArray(route.destPorts) && route.destPorts.length && !route.destPorts.includes(port)) return true;
   return false;
 }
 
-export async function handleVless(server, route, earlyData, onTraffic = null) {
+/** Incremental decoder for Trojan UDP frames (DNS path only). */
+class TrojanFrameReader {
+  constructor(limit = 4096) {
+    this.limit = limit;
+    this.buffer = new Uint8Array(0);
+    this.failed = false;
+  }
+
+  push(chunk) {
+    if (this.failed) return { frames: [], error: 'frame-error' };
+    this.buffer = concat(this.buffer, chunk);
+    const frames = [];
+    while (this.buffer.length) {
+      const parsed = parseTrojanUdpFrame(this.buffer);
+      if (parsed.status === 'more') break;
+      if (parsed.status !== 'ok') {
+        this.failed = true;
+        this.buffer = new Uint8Array(0);
+        return { frames, error: 'frame-error' };
+      }
+      if (parsed.payload.length > this.limit) {
+        this.failed = true;
+        this.buffer = new Uint8Array(0);
+        return { frames, error: 'frame-too-large' };
+      }
+      frames.push(parsed);
+      this.buffer = this.buffer.slice(parsed.frameLength);
+    }
+    return { frames };
+  }
+}
+
+/**
+ * Handle one relay WebSocket. Supports VLESS (TCP + UDP/53) and Trojan
+ * (CONNECT + UDP associate with DNS/53), because the panel offers both.
+ */
+export async function handleVless(server, route, earlyData, onTraffic = null, options = {}) {
+  const protocol = route.protocol === 'trojan' ? 'trojan' : 'vless';
+  const externalBudget = Number.isInteger(options.dohBudget) ? options.dohBudget : DEFAULT_EXTERNAL_BUDGET;
+  // A service-binding call consumes the 1,000/request internal allowance
+  // instead of the 50/request external one, so it can safely do more work per
+  // connection. 0 means unlimited (Workers Paid).
+  const internalBudget = externalBudget === 0
+    ? 0
+    : Math.min(FREE_INTERNAL_SUBREQUESTS - 100, Math.max(200, externalBudget * 20));
+  const budget = new SubrequestBudget({ externalLimit: externalBudget, internalLimit: internalBudget });
+  const dnsRelay = new DnsRelay({
+    dohUrl: route.dohUrl || DEFAULT_DOH_URL,
+    timeoutMs: DNS_TIMEOUT_MS,
+    budget,
+    serviceFetchImpl: options.dnsServiceFetch || null
+  });
+
   let buffer = new Uint8Array(0);
   let socket = null;
   let writer = null;
   let reader = null;
   let ready = false;
   let closed = false;
+  let dnsMode = false;
+  let headerSent = false;
+  let pendingDns = 0;
+  let draining = false;
   let retriedProxyIp = false;
   let queued = 0;
   let chain = Promise.resolve();
+  // One destination socket plus at most one fallback attempt at a time.
+  const connections = new ConnectionGuard();
+  const dnsFrames = protocol === 'trojan' ? new TrojanFrameReader() : new DnsFrameReader();
 
-  const send = async (chunk) => {
+  // Hot path: no await, no allocation and no logging per chunk. onTraffic only
+  // accumulates counters in memory.
+  const send = (chunk) => {
     if (closed || server.readyState !== 1) return;
-    if (onTraffic && chunk?.length) await onTraffic(0, chunk.length);
+    if (onTraffic && chunk?.length) onTraffic(0, chunk.length);
     try { server.send(chunk); } catch { try { server.close(1011); } catch {} }
   };
 
@@ -421,9 +523,24 @@ export async function handleVless(server, route, earlyData, onTraffic = null) {
     try { server.close(code); } catch {}
   };
 
+  /**
+   * Stop accepting new DNS queries but let the answers already in flight be
+   * delivered before closing. Closing first would drop them and make a
+   * budget-triggered reconnect look like a dead tunnel.
+   */
+  const drainAndClose = async (code = 1001, maxWaitMs = 2500) => {
+    if (draining) return;
+    draining = true;
+    const deadline = Date.now() + maxWaitMs;
+    while (pendingDns > 0 && !closed && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    if (!closed) closeWs(code);
+  };
+
   const startPump = (activeReader, retryProxyIp = null) => {
     let received = false;
-    activeReader.pump(async (chunk) => { received = true; await send(chunk); })
+    activeReader.pump(async (chunk) => { received = true; send(chunk); })
       .then(async () => {
         if (!received && retryProxyIp && !retriedProxyIp && !closed) {
           retriedProxyIp = true;
@@ -441,30 +558,93 @@ export async function handleVless(server, route, earlyData, onTraffic = null) {
       .catch(() => { closeSocket(); closeWs(1011); });
   };
 
+  const answerDns = async (frame) => {
+    if (frame.port !== DNS_PORT) { closeWs(1008); return; }
+    if (pendingDns >= DNS_MAX_PENDING) return;
+    pendingDns += 1;
+    try {
+      const answer = await dnsRelay.resolve(frame.payload);
+      if (!answer || closed) {
+        // Only the query that actually hit the cap starts the drain; queries
+        // already in flight still deliver their answers first.
+        if (!closed && dnsRelay.exhausted) void drainAndClose(1001);
+        return;
+      }
+      if (!headerSent) {
+        headerSent = true;
+        if (protocol === 'vless') await send(VLESS_RESPONSE_HEADER);
+      }
+      if (protocol === 'vless') await send(frameDnsPacket(answer));
+      else await send(buildTrojanUdpFrame(frame.host || '0.0.0.0', frame.port, answer));
+    } finally {
+      pendingDns -= 1;
+    }
+  };
+
+  const ingestDns = async (data) => {
+    const { frames, error } = dnsFrames.push(data);
+    if (error) {
+      closeWs(error === 'frame-too-large' ? 1009 : 1008);
+      return;
+    }
+    for (const frame of frames) {
+      if (closed) return;
+      if (protocol === 'trojan') void answerDns(frame);
+      else void answerDns({ host: '0.0.0.0', port: DNS_PORT, payload: frame });
+    }
+  };
+
   const ingest = async (data) => {
     if (closed) return;
-    if (onTraffic && data?.length) await onTraffic(data.length, 0);
+    if (onTraffic && data?.length) onTraffic(data.length, 0);
+
+    if (ready && dnsMode) {
+      await ingestDns(data);
+      return;
+    }
+
     if (!ready) {
       buffer = concat(buffer, data);
       if (buffer.length > MAX_HEADER_BYTES) { closeWs(1009); return; }
-      const parsed = parseHeader(buffer, route.uuids);
+      const parsed = protocol === 'trojan'
+        ? parseTrojan(buffer, route.password)
+        : parseVlessRequest(buffer, route.uuids);
       if (parsed.status === 'more') return;
       if (parsed.status === 'bad') { closeWs(1008); return; }
+
+      if (parsed.udp) {
+        // A Worker has no UDP socket. DNS/53 is answered through DoH; every
+        // other UDP destination must fail fast so the client falls back to TCP
+        // instead of waiting for a timeout, which is what broke V2rayNG.
+        // The declared address of a UDP associate is only a placeholder, so
+        // the destination policy is applied per packet, not here.
+        if (protocol === 'vless' && parsed.port !== DNS_PORT) { closeWs(1008); return; }
+        if (Array.isArray(route.blockPorts) && route.blockPorts.includes(DNS_PORT)) { closeWs(1008); return; }
+        dnsMode = true;
+        ready = true;
+        const rest = parsed.payload;
+        if (rest && rest.length) await ingestDns(rest);
+        return;
+      }
+
+      if (isBlockedDestination(parsed.host)) { closeWs(1008); return; }
       if (blockedPort(parsed.port, route)) { closeWs(1008); return; }
 
-      const opened = await openDestination(parsed.host, parsed.port, route);
+      const opened = await connections.run(() => openDestination(parsed.host, parsed.port, route));
       socket = opened.socket;
       writer = opened.writer || socket.writable.getWriter();
       reader = opened.reader || new SocketReader(socket);
       ready = true;
 
-      send(new Uint8Array([0, 0]));
+      if (protocol === 'vless') await send(VLESS_RESPONSE_HEADER);
       if (parsed.payload && parsed.payload.length) await writer.write(parsed.payload);
 
-      const retryProxyIp = !opened.viaProxyIp && route.upstream?.type === 'raw'
+      const retryTarget = pickUpstream(route);
+      const retryProxyIp = !opened.viaProxyIp && retryTarget?.type === 'raw'
         ? async () => {
             closeSocket();
-            socket = await connectSocket(route.upstream.host, Number(route.upstream.port) || 443);
+            socket = await connections.run(() => connectSocket(retryTarget.host, Number(retryTarget.port) || 443));
+            upstreamPool.mark(retryTarget.id, true);
             writer = socket.writable.getWriter();
             reader = new SocketReader(socket);
             if (parsed.payload && parsed.payload.length) await writer.write(parsed.payload);
@@ -474,6 +654,7 @@ export async function handleVless(server, route, earlyData, onTraffic = null) {
       startPump(reader, retryProxyIp);
       return;
     }
+
     await writer.write(data);
   };
 

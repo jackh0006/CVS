@@ -8,6 +8,25 @@ bash install.sh
 
 Reuses `CVS_KV`, the edge worker name, the panel worker name, and the panel path from `.cvs-install.json`. A normal update preserves panel credentials and data. Use `--reset-password` only when you intentionally want to rotate the password. Do not delete the KV namespace unless you intentionally want a destructive fresh install.
 
+## Local verification (no Cloudflare account)
+
+```bash
+node scripts/local-edge-check.mjs config /tmp/cvs-edge.json
+npx wrangler@4.70.0 kv key put edge:config --binding CVS_KV --local \
+  --persist-to .wrangler/state --path /tmp/cvs-edge.json -c apps/edge/wrangler.local.toml
+npx wrangler@4.70.0 dev --local --port 8787 --persist-to .wrangler/state \
+  -c apps/edge/wrangler.local.toml
+# second shell
+node scripts/local-edge-check.mjs run
+```
+
+The check starts a mock DoH resolver on `127.0.0.1:9797`, so it is deterministic
+offline. It covers TCP relay, UDP/53 → DoH, Trojan CONNECT and UDP associate,
+UDP rejection (`1008`), unknown UUID (`1008`), subscription serving and the
+cover/404 pages. `wrangler dev` prints "code had hung" lines when a test socket
+is closed abruptly; they are a local Miniflare quirk and do not appear in
+production.
+
 ## Deploy a change
 
 ```bash
@@ -34,6 +53,14 @@ Rotating the path is stronger: change the path, save, publish, update clients. O
 2. Save + Publish.
 3. This stops subscription updates. A client that already saved the links keeps working until the node UUID/path is rotated.
 
+## Rotate a subscription token
+
+1. Users → Edit → **Regenerate token**.
+2. It generates a 24-character (144-bit) token, saves, and publishes immediately; the old `/sub/<token>` URL returns the 404 page from that moment.
+3. Every device must re-import the new subscription URL. Existing UUIDs and paths are untouched.
+
+Expired users (`Expires` in the past) are dropped from the published config automatically. The panel shows them as **Expired**; extend the date and save to restore.
+
 ## Rotate the panel password
 
 ```bash
@@ -52,6 +79,55 @@ Panel → Settings → **Download backup**. The JSON contains nodes, users, doma
 
 Secrets (`PANEL_PASSWORD`, `SESSION_SECRET`) are not in the backup; re-set them with Wrangler if needed.
 
+## Platform limits and Paid configuration
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Clean `1001` close, instant reconnect | DoH subrequest budget (default 40) | Setup → DoH queries per connection; `0` disables the guard |
+| `1102` / `exceededCpu` | CPU limit (10 ms Free, 30 s default Paid) | Reduce throughput or upgrade; then set `[limits] cpu_ms` |
+| `1027` | 100k requests/day (Free) | Wait for UTC reset or upgrade |
+| DNS stops after many new names | external subrequests | Confirm the `DNS_SERVICE` binding is deployed, or raise the budget |
+
+Workers Paid: after upgrading, edit `apps/edge/wrangler.generated.toml` (or the
+example before deploying) and redeploy:
+
+```toml
+[limits]
+cpu_ms = 30_000
+subrequests = 10_000
+```
+
+Then set **Setup → DoH queries per connection = 0**. On Paid, internal
+subrequests match the configured limit, so the 1,000 internal cap no longer
+applies.
+
+### Service binding check
+
+```bash
+npx wrangler@4.70.0 deployments list --config apps/edge/wrangler.generated.toml
+```
+
+The edge config must contain:
+
+```toml
+[[services]]
+binding = "DNS_SERVICE"
+service = "<your dns worker name>"
+```
+
+If it is missing, the relay silently falls back to external `fetch()` for DoH
+(which still works, but uses the 50-subrequest budget). The status endpoint
+`/dns-query?name=example.com&type=A` on the DNS Worker is a quick liveness check.
+
+Latency and request counting: a service-binding call is an in-network hop inside
+Cloudflare, with no public TLS handshake, so it should not be slower than a
+direct DoH fetch. This repository cannot measure production latency from a local
+checkout; the direct fetch stays as an automatic fallback. Cloudflare documents
+the 1,000/request **internal subrequest** allowance but not a request-counting
+carve-out, so assume each service-binding DoH call also counts as a request to
+the DNS Worker toward the 100k/day Free limit. The answer cache keeps that far
+below one request per page view.
+
 ## Failure modes
 
 | Symptom | Action |
@@ -67,6 +143,8 @@ Secrets (`PANEL_PASSWORD`, `SESSION_SECRET`) are not in the backup; re-set them 
 | Edge serves old config | KV cache is 30 s; publish again and wait. |
 | ECH not working | No custom domain, client lacks ECH, no DoH, or the network blocks ECH. Keep a fallback. |
 | `Network connection lost` in local dev | Known Miniflare/wrangler dev socket-close issue. Not present in production. |
+| Long-lived WebSocket drops every ~20 min | Cloudflare runtime update grace period | Normal. Clients reconnect; keep auto-reconnect enabled. |
+| Closing code `1001` under heavy DNS | DoH subrequest budget | Raise the budget or move to Paid (`0`). |
 
 ## Monitoring
 

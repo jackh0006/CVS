@@ -1,3 +1,6 @@
+import { handleDoh } from '../../../packages/shared/src/doh.js';
+import { decodeEarlyData } from '../../../packages/shared/src/early-data.js';
+import { findSubscription } from '../../../packages/shared/src/tokens.js';
 import { loadConfig } from './config.js';
 import { handleVless } from './relay.js';
 
@@ -9,92 +12,39 @@ const HTML_HEADERS = {
 };
 
 const NOT_FOUND_FALLBACK = '<!doctype html><meta charset="utf-8"><title>404</title><h1>404</h1>';
-const DOH_UPSTREAM = 'https://cloudflare-dns.com/dns-query';
-const DOH_CORS = {
-  'access-control-allow-origin': '*',
-  'access-control-allow-methods': 'GET, POST, OPTIONS',
-  'access-control-allow-headers': 'content-type, accept',
-  'cache-control': 'no-store',
-  'x-content-type-options': 'nosniff'
-};
-
-async function handleDoh(request, url) {
-  if (request.method === 'OPTIONS') {
-    return new Response(null, { status: 204, headers: DOH_CORS });
-  }
-  try {
-    if (request.method === 'GET') {
-      const dns = url.searchParams.get('dns');
-      if (dns) {
-        const target = new URL(DOH_UPSTREAM);
-        target.searchParams.set('dns', dns);
-        const upstream = await fetch(target.toString(), {
-          headers: { accept: request.headers.get('accept') || 'application/dns-message' }
-        });
-        return new Response(upstream.body, {
-          status: upstream.status,
-          headers: { ...DOH_CORS, 'content-type': upstream.headers.get('content-type') || 'application/dns-message' }
-        });
-      }
-      const name = url.searchParams.get('name');
-      if (name) {
-        const target = new URL(DOH_UPSTREAM);
-        target.searchParams.set('name', name);
-        target.searchParams.set('type', url.searchParams.get('type') || 'A');
-        const upstream = await fetch(target.toString(), { headers: { accept: 'application/dns-json' } });
-        return new Response(upstream.body, {
-          status: upstream.status,
-          headers: { ...DOH_CORS, 'content-type': upstream.headers.get('content-type') || 'application/dns-json' }
-        });
-      }
-      return new Response('Bad request', { status: 400, headers: DOH_CORS });
-    }
-
-    if (request.method === 'POST') {
-      const body = await request.arrayBuffer();
-      if (!body.byteLength) return new Response('Bad request', { status: 400, headers: DOH_CORS });
-      const upstream = await fetch(DOH_UPSTREAM, {
-        method: 'POST',
-        headers: {
-          'content-type': request.headers.get('content-type') || 'application/dns-message',
-          accept: request.headers.get('accept') || 'application/dns-message'
-        },
-        body
-      });
-      return new Response(upstream.body, {
-        status: upstream.status,
-        headers: { ...DOH_CORS, 'content-type': upstream.headers.get('content-type') || 'application/dns-message' }
-      });
-    }
-
-    return new Response('Method not allowed', { status: 405, headers: DOH_CORS });
-  } catch {
-    return new Response('DNS upstream unavailable', { status: 502, headers: DOH_CORS });
-  }
-}
-
-function decodeEarlyData(value) {
-  if (typeof value !== 'string' || !value.trim()) return null;
-  // Xray sends base64.RawURLEncoding. Some clients send a comma-separated list.
-  const token = value.split(',')[0].trim();
-  if (!token || token.length > 8192) return null;
-  try {
-    const padded = token.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (token.length % 4)) % 4);
-    const binary = atob(padded);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    return bytes;
-  } catch {
-    return null;
-  }
-}
 
 function subscriptionBody(sub, format) {
   if (format === 'clash') return { body: sub.clash || '', type: 'text/yaml; charset=utf-8' };
   if (format === 'singbox' || format === 'sing-box') return { body: sub.singbox || '', type: 'application/json; charset=utf-8' };
   if (format === 'xray') return { body: sub.xray || '', type: 'application/json; charset=utf-8' };
+  if (format === 'xray-single') return { body: sub.xraySingle || '', type: 'application/json; charset=utf-8' };
   if (format === 'raw' || format === 'vless') return { body: (sub.vless || []).join('\n') + '\n', type: 'text/plain; charset=utf-8' };
   return { body: (sub.base64 || '') + '\n', type: 'text/plain; charset=utf-8' };
+}
+
+/**
+ * Reverse-proxy an unknown path to the operator's chosen public site. Only
+ * https URLs are accepted by validation, the target is fixed (the path is
+ * appended), and any failure falls back to the static cover.
+ */
+async function camouflageProxy(base, url, request) {
+  try {
+    const target = new URL(url.pathname + url.search, base);
+    const response = await fetch(target.toString(), {
+      method: request.method === 'HEAD' ? 'HEAD' : 'GET',
+      headers: { accept: request.headers.get('accept') || 'text/html', 'user-agent': 'Mozilla/5.0' },
+      cf: { cacheTtl: 60, cacheEverything: false },
+      signal: AbortSignal.timeout(6000)
+    });
+    if (!response.ok && response.status >= 500) return null;
+    const headers = new Headers(response.headers);
+    headers.delete('set-cookie');
+    headers.delete('content-security-policy');
+    headers.set('x-content-type-options', 'nosniff');
+    return new Response(response.body, { status: response.status, headers });
+  } catch {
+    return null;
+  }
 }
 
 function notFound(config) {
@@ -136,6 +86,8 @@ async function trackSession(env, request, route, path, visible, limitBytes, serv
   let timer;
   let up = 0;
   let down = 0;
+  // Traffic is accumulated in memory and flushed in batches (>= 256 KiB or
+  // every 15 s). There is never one Durable Object call per WebSocket frame.
   const flushTraffic = async (poll = false) => {
     if (pending || (!poll && !up && !down)) return;
     pending = true;
@@ -155,11 +107,13 @@ async function trackSession(env, request, route, path, visible, limitBytes, serv
       pending = false;
     }
   };
-  const traffic = async (nextUp, nextDown) => {
+  // Synchronous on purpose: this runs for every relayed chunk. The Durable
+  // Object call happens on a batch boundary, never inline.
+  const traffic = (nextUp, nextDown) => {
     if (stopped) return;
     up += Math.max(0, Number(nextUp) || 0);
     down += Math.max(0, Number(nextDown) || 0);
-    if (up + down >= 256 * 1024) await flushTraffic();
+    if (up + down >= 256 * 1024) void flushTraffic().catch(() => {});
   };
   const stop = async () => {
     if (stopped) return;
@@ -193,8 +147,9 @@ export default {
     }
 
     const url = new URL(request.url);
+    const dohUrl = config.settings?.dohUrl || 'https://cloudflare-dns.com/dns-query';
     const dnsPath = config.settings?.dnsPath;
-    if (dnsPath && url.pathname === dnsPath) return handleDoh(request, url);
+    if (dnsPath && url.pathname === dnsPath) return handleDoh(request, url, dohUrl);
     const upgrade = (request.headers.get('upgrade') || '').toLowerCase();
 
     if (upgrade === 'websocket') {
@@ -206,7 +161,15 @@ export default {
         server.accept();
         const tracking = await trackSession(env, request, route, url.pathname, config.settings?.liveSessions !== false, config.settings?.dailyLimitBytes || 0, server);
         server.addEventListener('close', () => { tracking.stop().catch(() => {}); });
-        handleVless(server, route, decodeEarlyData(request.headers.get('sec-websocket-protocol')), tracking.traffic).catch(() => {
+        // Service bindings count against the internal-subrequest allowance
+        // (1,000/request on Free) instead of the 50/request external one.
+        const dnsServiceFetch = env.DNS_SERVICE
+          ? (input, init) => env.DNS_SERVICE.fetch(input, init)
+          : null;
+        handleVless(server, route, decodeEarlyData(request.headers.get('sec-websocket-protocol')), tracking.traffic, {
+          dnsServiceFetch,
+          dohBudget: Number.isInteger(config.settings?.dohBudget) ? config.settings.dohBudget : undefined
+        }).catch(() => {
           try { server.close(1011); } catch {}
         });
         return new Response(null, { status: 101, webSocket: client });
@@ -216,13 +179,18 @@ export default {
     }
 
     if (request.method === 'GET' && url.pathname.startsWith('/sub/')) {
-      const token = decodeURIComponent(url.pathname.slice('/sub/'.length)).replace(/\/+$/, '');
-      const sub = config.subs?.[token];
+      let token = '';
+      try {
+        token = decodeURIComponent(url.pathname.slice('/sub/'.length)).replace(/\/+$/, '');
+      } catch {
+        return notFound(config);
+      }
+      const sub = findSubscription(config.subs, token);
       if (!sub) return notFound(config);
       const format = (url.searchParams.get('format') || '').toLowerCase();
       const payload = subscriptionBody(sub, format);
       const downloadHeaders = format === 'xray'
-        ? { 'content-disposition': 'attachment; filename="cvs-android-xray.json"' }
+        ? { 'content-disposition': 'attachment; filename="android-profile.json"' }
         : {};
       return new Response(payload.body, {
         status: 200,
@@ -231,6 +199,7 @@ export default {
           'cache-control': 'no-store',
           'profile-update-interval': String(sub.updateHours || 12),
           'x-content-type-options': 'nosniff',
+          'x-robots-tag': 'noindex, nofollow',
           ...downloadHeaders
         }
       });
@@ -242,6 +211,13 @@ export default {
           status: 200,
           headers: HTML_HEADERS
         });
+      }
+      // Camouflage: unknown paths look like a real site. The static cover stays
+      // as the fallback when the upstream site is unreachable.
+      const camouflage = config.settings?.camouflageUrl;
+      if (camouflage) {
+        const proxied = await camouflageProxy(camouflage, url, request);
+        if (proxied) return proxied;
       }
     }
 

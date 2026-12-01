@@ -1,6 +1,7 @@
 import { connect } from 'cloudflare:sockets';
 import {
   addAudit,
+  defaultSettings,
   defaultState,
   normalizeNode,
   normalizeState,
@@ -14,6 +15,7 @@ import {
   fromBase64Url,
   issueSession,
   parseCookies,
+  randomToken,
   safeEqual,
   sessionCookie,
   toBase64Url,
@@ -45,6 +47,55 @@ async function panelPath(env) {
   let stored = '';
   try { stored = await env.CVS_KV.get('panel:path'); } catch {}
   return normalizePanelPath(stored) || normalizePanelPath(env.PANEL_PATH) || '/console';
+}
+
+
+/**
+ * Dependency-free clean-IP scanner helper, generated per OS. It only measures
+ * a TCP/TLS connect to the candidate address; nothing is installed.
+ */
+function scannerScript(os) {
+  const candidates = ['104.16.0.0', '104.17.0.0', '104.18.0.0', '104.19.0.0', '104.20.0.0', '172.64.0.0', '172.65.0.0', '188.114.96.0', '162.159.192.0', '2606:4700::'];
+  if (os === 'windows') {
+    return [
+      '# Clean-IP scanner (Windows PowerShell)',
+      '# 1. Put one IP or hostname per line in clean-ips.txt (defaults below).',
+      '# 2. Run:  powershell -ExecutionPolicy Bypass -File scan-clean-ips.ps1',
+      '# 3. Paste the fastest lines into Panel - IPs & proxies.',
+      '',
+      `$list = if (Test-Path "clean-ips.txt") { Get-Content "clean-ips.txt" } else { @(${candidates.map((ip) => `"${ip}"`).join(', ')}) }`,
+      '$results = foreach ($ip in $list) {',
+      '  if (-not $ip.Trim()) { continue }',
+      '  $sw = [System.Diagnostics.Stopwatch]::StartNew()',
+      '  $client = New-Object System.Net.Sockets.TcpClient',
+      '  try {',
+      '    $task = $client.ConnectAsync($ip.Trim(), 443)',
+      '    if ($task.Wait(3000)) { $sw.Stop(); [pscustomobject]@{ Ip = $ip.Trim(); Ms = [int]$sw.ElapsedMilliseconds } }',
+      '  } catch { } finally { $client.Dispose() }',
+      '}',
+      '$results | Sort-Object Ms | Format-Table -AutoSize',
+      ''
+    ].join('\n');
+  }
+  return [
+    '#!/bin/sh',
+    '# Clean-IP scanner (Linux / macOS). No installs, one TCP connect per IP.',
+    '# 1. Put one IP or hostname per line in clean-ips.txt (defaults below).',
+    '# 2. chmod +x scan-clean-ips.sh && ./scan-clean-ips.sh',
+    '# 3. Paste the fastest lines into Panel - IPs & proxies.',
+    'set -eu',
+    `DEFAULT_LIST="${candidates.join(' ')}"`,
+    'LIST_FILE="${1:-clean-ips.txt}"',
+    'if [ -f "$LIST_FILE" ]; then IPS=$(cat "$LIST_FILE"); else IPS="$DEFAULT_LIST"; fi',
+    'printf "%-40s %s\n" "IP" "connect_ms"',
+    'for ip in $IPS; do',
+    '  [ -z "$ip" ] && continue',
+    "  ms=$(curl -s -o /dev/null -m 3 -w '%{time_connect}' --resolve \"speed.cloudflare.com:443:$ip\" https://speed.cloudflare.com/cdn-cgi/trace 2>/dev/null || echo \"\")",
+    '  [ -z "$ms" ] && continue',
+    '  printf "%-40s %s\n" "$ip" "$ms"',
+    'done | (read -r header; echo "$header"; sort -k2 -n)',
+    ''
+  ].join('\n');
 }
 
 const PBKDF2_ITERATIONS = 100000;
@@ -326,6 +377,34 @@ async function handleApi(request, env, sub, url) {
     return json({ error: 'Session hub binding is missing.' }, 503);
   }
 
+  if (sub === 'users/rotate' && method === 'POST') {
+    const body = await readJson(request);
+    const id = String(body.id || '');
+    const state = await loadState(env);
+    const user = state.users.find((candidate) => candidate.id === id);
+    if (!user) return json({ error: 'Unknown user.' }, 404);
+    const token = randomToken(24);
+    const users = state.users.map((candidate) => (candidate.id === id ? { ...candidate, token } : candidate));
+    const validation = validateState({ ...state, users }, env);
+    if (!validation.ok) {
+      return json({ error: 'Rotation failed validation.', errors: validation.errors }, 400);
+    }
+    const result = await saveState(env, validation.state, state.rev, 'user.rotate', `Rotated the subscription token for ${user.name}.`);
+    if (result.conflict) return json({ error: 'State changed elsewhere. Reload and try again.', state: result.state }, 409);
+    // Publish immediately: the point of rotation is that the old link dies now.
+    const config = buildEdgeConfig(result.state);
+    config.rev = result.state.rev;
+    await env.CVS_KV.put('edge:config', JSON.stringify(config));
+    result.state.lastPublishedAt = config.publishedAt;
+    await env.CVS_KV.put('panel:state', JSON.stringify(result.state));
+    return json({
+      ok: true,
+      token,
+      state: result.state,
+      meta: await meta(env, result.state)
+    });
+  }
+
   if (sub === 'usage' && method === 'GET') {
     if (!env.SESSION_HUB) return json({ error: 'Session hub binding is missing.' }, 503);
     const response = await env.SESSION_HUB.fetch('https://hub/usage');
@@ -434,6 +513,98 @@ async function handleApi(request, env, sub, url) {
     }
   }
 
+  if (sub === 'proxy-ip' && method === 'GET') {
+    const state = await loadState(env);
+    const raw = (state.upstreams || []).filter((upstream) => upstream.type === 'raw').slice(0, 20);
+    const results = await Promise.all(raw.map(async (upstream) => {
+      if (isIpLiteral(upstream.host) && isPrivateIp(upstream.host)) {
+        return { id: upstream.id, name: upstream.name, host: upstream.host, port: upstream.port, ok: false, error: 'private address refused' };
+      }
+      const started = Date.now();
+      try {
+        const socket = connect({ hostname: upstream.host, port: upstream.port });
+        await Promise.race([
+          socket.opened,
+          new Promise((_, reject) => setTimeout(() => reject(new Error('timed out')), 5000))
+        ]);
+        const ms = Date.now() - started;
+        try { await socket.close(); } catch {}
+        return { id: upstream.id, name: upstream.name, host: upstream.host, port: upstream.port, ok: true, ms };
+      } catch (error) {
+        return { id: upstream.id, name: upstream.name, host: upstream.host, port: upstream.port, ok: false, error: error.message || 'connect failed' };
+      }
+    }));
+    return json({ results, pool: raw.length });
+  }
+
+  if (sub === 'site' && method === 'POST') {
+    // Camouflage-site reachability check. https + public host only.
+    const body = await readJson(request);
+    let target;
+    try {
+      target = new URL(String(body.url || ''));
+      if (target.protocol !== 'https:' || target.username || target.password) throw new Error();
+      if (!isValidHostname(target.hostname) || isPrivateIp(target.hostname)) throw new Error();
+    } catch {
+      return json({ ok: false, error: 'Enter a public https:// URL.' }, 400);
+    }
+    try {
+      const response = await fetch(target.toString(), {
+        signal: AbortSignal.timeout(8000),
+        headers: { accept: 'text/html' },
+        cf: { cacheTtl: 0, cacheEverything: false }
+      });
+      return json({ ok: response.ok || response.status < 500, status: response.status });
+    } catch (error) {
+      return json({ ok: false, error: error.message || 'unreachable' }, 400);
+    }
+  }
+
+  if (sub === 'scanner' && method === 'GET') {
+    // A dependency-free scanner helper the operator can run on their own
+    // machine. It only measures TLS handshake latency to candidates.
+    const os = (url.searchParams.get('os') || 'linux').toLowerCase();
+    const script = scannerScript(os);
+    return new Response(script, {
+      headers: {
+        ...BASE_HEADERS,
+        'content-type': 'text/plain; charset=utf-8',
+        'content-disposition': `attachment; filename="scan-clean-ips.${os === 'windows' ? 'ps1' : 'sh'}"`
+      }
+    });
+  }
+
+  if (sub === 'ip' && method === 'GET') {
+    // Exit-IP check. Fixed, public endpoints only (no user-supplied URL).
+    const lookup = async (target, parse) => {
+      try {
+        const response = await fetch(target, { signal: AbortSignal.timeout(6000), headers: { accept: 'application/json, text/plain' } });
+        if (!response.ok) return { ok: false, status: response.status };
+        return { ok: true, value: parse(await response.text()) };
+      } catch (error) {
+        return { ok: false, error: error.message || 'lookup failed' };
+      }
+    };
+    const direct = await lookup('https://api.ipify.org?format=json', (text) => JSON.parse(text).ip);
+    const trace = await lookup('https://www.cloudflare.com/cdn-cgi/trace', (text) => {
+      const map = Object.fromEntries(text.trim().split('\n').map((line) => line.split('=')));
+      return { ip: map.ip || '', colo: map.colo || '', warp: map.warp || '' };
+    });
+    return json({ direct, cloudflare: trace, proxyIp: Boolean(state.settings?.chainProxy?.type) });
+  }
+
+  if (sub === 'settings/reset' && method === 'POST') {
+    const state = await loadState(env);
+    const fresh = defaultSettings(env);
+    fresh.edgeHost = state.settings.edgeHost || '';
+    fresh.privateDnsUrl = state.settings.privateDnsUrl || '';
+    const validation = validateState({ ...state, settings: { ...fresh, panelTitle: state.settings.panelTitle } }, env);
+    if (!validation.ok) return json({ error: 'Reset failed validation.', errors: validation.errors }, 400);
+    const result = await saveState(env, validation.state, state.rev, 'settings.reset', 'Settings reset to defaults.');
+    if (result.conflict) return json({ error: 'State changed elsewhere.', state: result.state }, 409);
+    return json({ ok: true, state: result.state, meta: await meta(env, result.state) });
+  }
+
   if (sub === 'backup' && method === 'GET') {
     const state = await loadState(env);
     return new Response(JSON.stringify({ exportedAt: nowIso(), state }, null, 2), {
@@ -484,6 +655,9 @@ export default {
     }
     if (rest === '/app.js') {
       return serveAsset(env, request, '/app.js', 'text/javascript; charset=utf-8');
+    }
+    if (rest === '/escape.js') {
+      return serveAsset(env, request, '/escape.js', 'text/javascript; charset=utf-8');
     }
     if (rest === '/vendor/qrcode.js') {
       return serveAsset(env, request, '/vendor/qrcode.js', 'text/javascript; charset=utf-8');

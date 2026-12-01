@@ -12,7 +12,7 @@ test('DNS Worker serves the cover page, DoH JSON and a custom path', async (t) =
 
   let response = await worker.fetch(new Request('https://dns.test/'), { DNS_PATH: '/api/resolve' });
   assert.equal(response.status, 200);
-  assert.match(await response.text(), /CVS Studio/);
+  assert.match(await response.text(), /Juniper Studio/);
 
   response = await worker.fetch(
     new Request('https://dns.test/api/resolve?name=example.com&type=A', { headers: { accept: 'application/dns-json' } }),

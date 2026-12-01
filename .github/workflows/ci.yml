@@ -31,11 +31,15 @@ jobs:
       - name: Installer smoke test
         run: bash install.sh --dry-run
 
+      - name: Public-surface literal check
+        run: node scripts/check-bundle.mjs
+
       - name: Bundle the edge Worker
         run: |
           sed \
             -e 's|__EDGE_NAME__|cvs-edge-ci|' \
             -e 's|__HUB_NAME__|cvs-sessions-ci|' \
+            -e 's|__DNS_NAME__|cvs-dns-ci|' \
             -e 's|__KV_ID__|00000000000000000000000000000000|' \
             apps/edge/wrangler.toml.example > apps/edge/wrangler.ci.toml
           npx --yes wrangler@4.70.0 deploy --dry-run --config apps/edge/wrangler.ci.toml
@@ -67,3 +71,45 @@ jobs:
       - name: Remove generated CI configs
         if: always()
         run: rm -f apps/edge/wrangler.ci.toml apps/panel/wrangler.ci.toml apps/dns/wrangler.ci.toml apps/sessions/wrangler.ci.toml
+
+  edge-local:
+    name: Edge relay end-to-end (local)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Build the local edge config
+        run: node scripts/local-edge-check.mjs config /tmp/cvs-edge.json
+
+      - name: Seed local KV
+        run: |
+          npx --yes wrangler@4.70.0 kv key put edge:config --binding CVS_KV --local \
+            --persist-to .wrangler/state --path /tmp/cvs-edge.json \
+            -c apps/edge/wrangler.local.toml
+
+      - name: Start the edge locally
+        run: |
+          npx --yes wrangler@4.70.0 dev --local --port 8787 --persist-to .wrangler/state \
+            -c apps/edge/wrangler.local.toml > /tmp/edge.log 2>&1 &
+          for i in $(seq 1 120); do
+            if [ "$(curl -s -o /dev/null -w '%{http_code}' -m 2 http://127.0.0.1:8787/ || true)" = "200" ]; then
+              echo "edge ready"; exit 0
+            fi
+            sleep 1
+          done
+          echo "edge did not start"; cat /tmp/edge.log; exit 1
+
+      - name: TCP relay, UDP/53 DNS, UDP rejection, bad UUID, cover site
+        run: node scripts/local-edge-check.mjs run
+
+      - name: Show the edge log on failure
+        if: failure()
+        run: cat /tmp/edge.log || true
+

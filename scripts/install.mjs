@@ -36,6 +36,7 @@ const EDGE_CONFIG = join(EDGE_DIR, 'wrangler.generated.toml');
 const PANEL_CONFIG = join(PANEL_DIR, 'wrangler.generated.toml');
 
 let hubName;
+let dnsServiceName = '';
 let privateDnsUrl;
 
 const useColor = process.stdout.isTTY && !process.env.NO_COLOR;
@@ -72,6 +73,25 @@ function randHex(bytes) {
   const buf = new Uint8Array(bytes);
   crypto.getRandomValues(buf);
   return Array.from(buf, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * Write a file that carries a secret (panel path, install registry, generated
+ * config) and make sure it is owner-only. Never store the password by default;
+ * `--save-secrets` is the explicit opt-in.
+ */
+function writePrivateFile(path, data) {
+  writeFileSync(path, data, { mode: 0o600 });
+  try { chmodSync(path, 0o600); } catch {}
+}
+
+const WORKER_WORDS = ['atlas', 'ember', 'harbor', 'juniper', 'lumen', 'meadow', 'orbit', 'quartz', 'summit', 'willow'];
+
+/** A neutral worker name: a common word plus random hex, never "cvs"/"vless". */
+function randomWorkerName() {
+  const buf = new Uint8Array(1);
+  crypto.getRandomValues(buf);
+  return `${WORKER_WORDS[buf[0] % WORKER_WORDS.length]}-${randHex(5)}`;
 }
 
 function randomPassword() {
@@ -296,15 +316,17 @@ function findWrangler() {
     ? join(ROOT, 'node_modules', '.bin', 'wrangler.cmd')
     : join(ROOT, 'node_modules', '.bin', 'wrangler');
   if (existsSync(local)) return { cmd: local, prefix: [] };
-  // Pinned to the newest line that still supports Node 20. Override with
-  // CVS_WRANGLER_VERSION lets advanced users choose a newer Wrangler release.
-  const version = process.env.CVS_WRANGLER_VERSION || '4.70.0';
+  // Pinned to the newest line that still supports Node 20. npm verifies the
+  // tarball's registry integrity hash and signature on install, and main()
+  // re-checks that the binary that actually runs is this exact version.
+  // CVS_WRANGLER_VERSION lets advanced users choose a different release.
   return {
     cmd: process.platform === 'win32' ? 'npx.cmd' : 'npx',
-    prefix: ['--yes', `wrangler@${version}`]
+    prefix: ['--yes', `wrangler@${WRANGLER_VERSION}`]
   };
 }
 
+const WRANGLER_VERSION = process.env.CVS_WRANGLER_VERSION || '4.70.0';
 const WRANGLER = findWrangler();
 const TOKEN_URL = 'https://dash.cloudflare.com/profile/api-tokens';
 let noBrowser = false;
@@ -557,9 +579,8 @@ async function kvGet(kvId, key) {
 
 async function kvPut(kvId, key, value) {
   const path = `/tmp/cvs-kv-${process.pid}-${Date.now()}.json`;
-  writeFileSync(path, value);
+  writePrivateFile(path, value);
   try {
-    try { chmodSync(path, 0o600); } catch {}
     const result = runWrangler(['kv', 'key', 'put', key, '--path', path, '--namespace-id', kvId, '--remote']);
     return result.status === 0;
   } finally {
@@ -645,7 +666,7 @@ function saveInstall(reg) {
     panelUrl: first.url || '',
     panelPath: first.path || ''
   };
-  writeFileSync(INSTALL_FILE, JSON.stringify(payload, null, 2));
+  writePrivateFile(INSTALL_FILE, JSON.stringify(payload, null, 2));
   return payload;
 }
 
@@ -694,13 +715,14 @@ function panelConfig(name, path, edgeHost, kvId) {
 function edgeConfig(name, kvId) {
   return template(join(EDGE_DIR, 'wrangler.toml.example'), {
     __HUB_NAME__: hubName,
+    __DNS_NAME__: dnsServiceName,
     __EDGE_NAME__: name,
     __KV_ID__: kvId
   });
 }
 
 async function deployEdge(name, kvId) {
-  writeFileSync(EDGE_CONFIG, edgeConfig(name, kvId));
+  writePrivateFile(EDGE_CONFIG, edgeConfig(name, kvId));
   const result = await deploy(EDGE_CONFIG, 'Edge Worker');
   if (!result.ok) return { ok: false, name, host: '', url: '' };
   const host = result.url ? new URL(result.url).hostname : '';
@@ -711,7 +733,7 @@ async function deployEdge(name, kvId) {
 
 async function deployPanel(name, path, edgeHost, kvId, options = {}) {
   if (!path || !path.startsWith('/') || path === '/' || path.includes('//') || !/^\/[A-Za-z0-9._~/-]+$/.test(path)) path = `/work/${randHex(8)}`;
-  writeFileSync(PANEL_CONFIG, panelConfig(name, path, edgeHost, kvId));
+  writePrivateFile(PANEL_CONFIG, panelConfig(name, path, edgeHost, kvId));
   const result = await deploy(PANEL_CONFIG, `Panel Worker (${name})`);
   if (!result.ok) return { ok: false, name, path, url: '' };
   const url = result.url || '';
@@ -893,7 +915,13 @@ async function main() {
     say((version.stderr || version.stdout).trim());
     process.exit(1);
   }
-  ok(version.stdout.trim().split('\n')[0] || 'wrangler available');
+  const reported = /(\d+\.\d+\.\d+)/.exec(`${version.stdout} ${version.stderr}`);
+  if (!reported || reported[1] !== WRANGLER_VERSION) {
+    fail(`Wrangler ${reported ? reported[1] : '(unknown version)'} does not match the pinned ${WRANGLER_VERSION}.`);
+    say('Install the pinned release, or set CVS_WRANGLER_VERSION to the version you intend to use.');
+    process.exit(1);
+  }
+  ok(`Wrangler ${reported[1]} (pinned)`);
   if (!(await ensureLogin())) process.exit(1);
   await captureAuth();
   ok('Cloudflare authentication is ready');
@@ -934,10 +962,11 @@ async function main() {
   };
   hubName = previousName('sessions') || reg.hub?.name || `cvs-hub-${kvId.slice(0, 8)}`;
   const dnsName = previousName('dns') || reg.dns?.name || `cvs-dns-${kvId.slice(0, 8)}`;
+  dnsServiceName = dnsName;
   for (const [app, replacements] of [['sessions', { __HUB_NAME__: hubName }], ['dns', { __DNS_NAME__: dnsName }]]) {
     const dir = join(ROOT, 'apps', app);
     const file = join(dir, 'wrangler.generated.toml');
-    writeFileSync(file, template(join(dir, 'wrangler.toml.example'), replacements));
+    writePrivateFile(file, template(join(dir, 'wrangler.toml.example'), replacements));
     const result = await deploy(file, app + ' Worker');
     if (!result.ok || (app === 'dns' && !result.url)) process.exit(1);
     if (app === 'dns') privateDnsUrl = result.url.replace(/\/$/, '') + '/api/resolve';
@@ -953,10 +982,10 @@ async function main() {
 
   const newEdgeName = async (existing = []) => {
     for (let i = 0; i < 8; i++) {
-      const name = `cvs-edge-${randHex(4)}`;
+      const name = randomWorkerName();
       if (!existing.includes(name)) return name;
     }
-    return `cvs-edge-${randHex(5)}`;
+    return randomWorkerName();
   };
 
   if (mode === 'install' || mode === 'fresh') {
@@ -990,7 +1019,7 @@ async function main() {
     edge = { name: deployed.name, host: deployed.host };
     ok(`Edge: https://${edge.host}`);
 
-    const panelName = args.values.panelName || `cvs-panel-${randHex(4)}`;
+    const panelName = args.values.panelName || randomWorkerName();
     let panelPath = args.values.panelPath || `/work/${randHex(8)}`;
     if (!panelPath.startsWith('/')) panelPath = `/${panelPath}`;
     if (panelPath === '/' || !/^\/[A-Za-z0-9._~/-]+$/.test(panelPath)) { fail('Invalid panel path.'); process.exit(1); }
@@ -1020,7 +1049,7 @@ async function main() {
 
     step(6, 7, 'Updating the existing panel code…');
     if (!panels.length) {
-      const panelName = `cvs-panel-${randHex(4)}`;
+      const panelName = randomWorkerName();
       const panelPath = `/work/${randHex(8)}`;
       const panel = await deployPanel(panelName, panelPath, edge.host, kvId, { setSecrets: true, password });
       if (!panel.ok) process.exit(1);
@@ -1057,7 +1086,7 @@ async function main() {
     ok(`Edge: https://${edge.host}`);
 
     if (!panels.length) {
-      const panel = await deployPanel(`cvs-panel-${randHex(4)}`, `/work/${randHex(8)}`, edge.host, kvId, { setSecrets: true, password });
+      const panel = await deployPanel(randomWorkerName(), `/work/${randHex(8)}`, edge.host, kvId, { setSecrets: true, password });
       if (!panel.ok) process.exit(1);
       panels = [panel];
       newPassword = true;
@@ -1076,7 +1105,7 @@ async function main() {
       fail('No edge found. Use --mode fresh or install first.');
       process.exit(1);
     }
-    const panelName = args.values.panelName || `cvs-panel-${randHex(4)}`;
+    const panelName = args.values.panelName || randomWorkerName();
     let panelPath = args.values.panelPath || `/work/${randHex(8)}`;
     if (!panelPath.startsWith('/')) panelPath = `/${panelPath}`;
     if (panelPath === '/' || !/^\/[A-Za-z0-9._~/-]+$/.test(panelPath)) { fail('Invalid panel path.'); process.exit(1); }
@@ -1094,7 +1123,7 @@ async function main() {
       const answer = await promptLine('Delete the existing panel Worker(s) and create a new one? [y/N]: ');
       if (!/^y/i.test(answer)) process.exit(0);
     }
-    const panelName = args.values.panelName || `cvs-panel-${randHex(4)}`;
+    const panelName = args.values.panelName || randomWorkerName();
     let panelPath = args.values.panelPath || `/work/${randHex(8)}`;
     if (!panelPath.startsWith('/')) panelPath = `/${panelPath}`;
     if (panelPath === '/' || !/^\/[A-Za-z0-9._~/-]+$/.test(panelPath)) { fail('Invalid panel path.'); process.exit(1); }
@@ -1122,9 +1151,8 @@ async function main() {
 
   if (newPassword && args.flags.has('save-secrets')) {
     const secretPath = join(ROOT, 'cvs-secrets.txt');
-    writeFileSync(secretPath, `Panel: ${panelLink(panels[0])}\nPassword: ${password}\n`, { mode: 0o600 });
-    try { chmodSync(secretPath, 0o600); } catch {}
-    ok(`Password saved to ${secretPath}`);
+    writePrivateFile(secretPath, `Panel: ${panelLink(panels[0])}\nPassword: ${password}\n`);
+    ok(`Password saved to ${secretPath} (mode 0600)`);
   }
 
   say('');
@@ -1149,6 +1177,18 @@ async function main() {
   say('  2. Home → Create my server.');
   say('  3. Copy the subscription/QR into V2rayNG.');
   say('  4. For Chrome/Android: enable DNS DoH and Block UDP 443 (QUIC).');
+  say('');
+  say(`${C.bold}Plan limits${C.reset}`);
+  say('  Free: 100k requests/day, 10 ms CPU, 50 subrequests/request.');
+  say('  For sustained heavy use, Workers Paid is recommended (30 s CPU default,');
+  say('  10,000+ subrequests). Then add to the edge config and redeploy:');
+  say('    [limits]');
+  say('    cpu_ms = 30_000');
+  say('    subrequests = 10_000');
+  say('  and set Setup -> DoH queries per connection to 0 (no guard).');
+  say('');
+  say(`${C.dim}Cloudflare may limit or suspend accounts for undue burden or for`);
+  say(`getting around usage limits. Use a separate account, keep volume low, no resale.${C.reset}`);
   say('');
   say(`${C.dim}Keep the panel URL and password private. workers.dev cannot use ECH;`);
   say(`Cloudflare-hosted destinations still need an upstream relay/VPS.${C.reset}`);

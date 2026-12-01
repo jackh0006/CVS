@@ -11,3 +11,16 @@ kv_namespaces = [
 [[services]]
 binding = "SESSION_HUB"
 service = "__HUB_NAME__"
+
+# DoH queries are forwarded through this service binding. A service-binding
+# subrequest counts against the 1,000/request internal-services allowance
+# instead of the 50/request external allowance on the Free plan.
+[[services]]
+binding = "DNS_SERVICE"
+service = "__DNS_NAME__"
+
+# Workers Paid only: raise the per-invocation limits (defaults are 30 s CPU and
+# 10,000 subrequests). Uncomment and redeploy after upgrading the plan.
+# [limits]
+# cpu_ms = 30_000
+# subrequests = 10_000

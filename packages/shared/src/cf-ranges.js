@@ -214,6 +214,26 @@ export function isPrivateIp(value) {
   return false;
 }
 
+/**
+ * True when a relay must refuse to dial this destination: loopback, private,
+ * link-local, multicast, cloud metadata (169.254.169.254) and the NAT64 /
+ * IPv4-mapped encodings of those addresses. Hostnames are not resolved here;
+ * Workers refuse private targets on the socket anyway, and NAT64 resolution
+ * re-checks the answer before dialing.
+ */
+export function isBlockedDestination(value) {
+  const host = String(value || '').trim();
+  if (!isIpLiteral(host)) return false;
+  if (isPrivateIp(host)) return true;
+  const v6 = parseIPv6(host);
+  if (!v6) return false;
+  // NAT64 well-known prefix 64:ff9b::/96.
+  if (v6[0] !== 0 || v6[1] !== 0x64 || v6[2] !== 0xff || v6[3] !== 0x9b) return false;
+  for (let i = 4; i < 12; i++) if (v6[i] !== 0) return false;
+  const embedded = (v6[12] * 0x1000000 + v6[13] * 0x10000 + v6[14] * 0x100 + v6[15]) >>> 0;
+  return PRIVATE_V4.some((cidr) => v4InCidr(embedded, cidr));
+}
+
 export function formatIPv6(bytes) {
   if (!(bytes instanceof Uint8Array) || bytes.length !== 16) {
     throw new TypeError('formatIPv6 expects 16 bytes');

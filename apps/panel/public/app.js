@@ -1,3 +1,5 @@
+import { escapeHtml as esc } from './escape.js';
+
 const BASE = location.pathname.replace(/\/index\.html$/, '').replace(/\/+$/, '');
 const root = document.getElementById('app');
 const app = { S: null, META: null, view: 'dashboard', edit: null, dirty: false, linkNodeId: null, linkArtifacts: null, linkWarnings: [], sessions: [], sessionTimer: null, usage: null, usageTimer: null };
@@ -28,12 +30,6 @@ const ICONS = {
 
 function icon(name, size = 17) {
   return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
-}
-
-function esc(value) {
-  return String(value == null ? '' : value).replace(/[&<>"']/g, (c) => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-  })[c]);
 }
 
 function rid(prefix) {
@@ -70,6 +66,18 @@ function fmt(iso) {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
   return date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+/**
+ * Subscription state for a user: disabled, expired, or active. Expiry is
+ * enforced by the edge (the token disappears from the published config) but
+ * the panel must say so instead of silently showing "Active".
+ */
+function userState(user) {
+  if (!user.enabled) return { label: 'Disabled', kind: 'off' };
+  const ts = Date.parse(user.expiresAt || '');
+  if (Number.isFinite(ts) && ts <= Date.now()) return { label: 'Expired', kind: 'warn' };
+  return { label: 'Active', kind: 'ok' };
 }
 
 function fmtBytes(value) {
@@ -208,7 +216,8 @@ function pageTitle() {
     addresses: 'IPs & proxies',
     settings: 'Setup',
     sessions: 'Live sessions',
-    audit: 'History'
+    audit: 'History',
+    faq: 'FAQ & troubleshooting'
   })[app.view] || 'Overview';
 }
 
@@ -248,6 +257,7 @@ function render() {
         ${navItem('settings', 'Setup', 'sliders')}
         ${navItem('sessions', 'Sessions', 'eye')}
         ${navItem('audit', 'History', 'list')}
+        ${navItem('faq', 'FAQ', 'shield')}
       </nav>
       <div class="sidebar-foot">
         <span class="dot"></span>${unpublished ? 'Changes not published' : published ? `Published ${esc(fmt(published))}` : 'Not published yet'}
@@ -280,6 +290,7 @@ function page() {
     case 'settings': return renderSettings();
     case 'sessions': return renderSessions();
     case 'audit': return renderAudit();
+    case 'faq': return renderFaq();
     default: return renderDashboard();
   }
 }
@@ -363,8 +374,10 @@ function renderDashboard() {
 
     <div class="panel warn">
       <div class="panel-head"><h2>${icon('shield', 16)} What this can and cannot do</h2></div>
-      <p style="margin:0 0 8px">TCP only. No UDP, QUIC, WireGuard, Telegram calls, or games. HTTPS content stays encrypted to the destination; Cloudflare sees metadata.</p>
-      <p style="margin:0">ECH hides your domain from the ISP but needs a custom domain. A <span class="mono">workers.dev</span> address cannot use ECH.</p>
+      <p style="margin:0 0 8px">TCP plus DNS on port 53 (answered through DoH). No QUIC, WireGuard, Telegram calls, or games. HTTPS content stays encrypted to the destination; Cloudflare sees metadata.</p>
+      <p style="margin:0 0 8px">ECH hides your domain from the ISP but needs a custom domain. A <span class="mono">workers.dev</span> address cannot use ECH.</p>
+      <p style="margin:0 0 8px"><b>Free plan:</b> 100k requests/day, 10 ms CPU, 50 subrequests per request. The <b>DoH queries per connection</b> setting is the subrequest safety valve: at the limit the edge answers from cache and closes cleanly so the client reconnects. <b>Workers Paid</b> is recommended for sustained heavy use (30 s CPU default, up to 5 min; 10,000+ subrequests). Set <span class="mono">[limits] cpu_ms</span> and <span class="mono">subrequests</span> in the generated edge config and redeploy.</p>
+      <p style="margin:0">This runs on <b>your</b> Cloudflare account. Cloudflare may limit or suspend accounts for undue burden or for getting around usage limits. Use a separate account, keep volume low, do not resell. See the <a href="https://www.cloudflare.com/service-specific-terms-developer-platform/" target="_blank" rel="noreferrer noopener">Developer Platform terms</a>; we make no claim either way about whether a relay is permitted.</p>
     </div>`;
 }
 
@@ -455,7 +468,7 @@ function renderNodeEditor() {
           </label>
 
           <label class="field full"><span>ProxyIP fallback (optional — BPB-compatible)</span>
-            <select name="upstreamId"><option value="">No proxy IP (direct)</option>${upstreams}</select>
+            <select name="upstreamId"><option value="">No proxy IP (direct)</option>${S.upstreams.some((u) => u.type === 'raw') ? `<option value="pool"${n.upstreamId === 'pool' ? ' selected' : ''}>Random from ProxyIP pool (${S.upstreams.filter((u) => u.type === 'raw').length})</option>` : ''}${upstreams}</select>
             <span class="help">For a BPB-style ProxyIP, choose a saved <b>Raw ProxyIP</b>. The Worker retries it only when a direct destination connection fails. Your phone still connects to the Cloudflare Worker.</span>
           </label>
 
@@ -496,6 +509,7 @@ function renderNodeEditor() {
             <label class="field"><span>Host header</span><input type="text" name="host" value="${esc(n.security.host)}" class="mono" placeholder="same as camouflage domain"><span class="help">Leave empty to reuse the camouflage domain.</span></label>
             <label class="field"><span>ALPN</span><input type="text" name="alpn" value="${esc((n.security.alpn || []).join(', '))}" class="mono"></label>
             <label class="field"><span>uTLS fingerprint</span><select name="fingerprint">${['chrome', 'firefox', 'safari', 'edge', 'ios', 'android', 'random'].map((f) => option(f, f, n.security.fingerprint)).join('')}</select></label>
+            <label class="field"><span>ECH server name (optional)</span><input type="text" name="echServerName" value="${esc(n.security.echServerName || '')}" class="mono" placeholder="same as camouflage domain"><span class="help">Outer SNI used when ECH is on. Xray, sing-box 1.13+ and Mihomo 1.19.20+.</span></label>
             <label class="field full"><span>ECH config (base64, optional)</span><textarea name="echConfig" class="code" placeholder="Fetch it under IPs & proxies → Domains.">${esc(n.security.echConfig)}</textarea><span class="help">Leave empty and use DoH in the client if the client supports ECH.</span></label>
             <label class="field"><span>Destination ports (empty = all)</span><input type="text" name="destPorts" value="${esc(n.destPorts.join(', '))}" class="mono" placeholder="443, 80, 8443"></label>
             <label class="check"><input type="checkbox" name="allowCf" ${n.allowCf ? 'checked' : ''}><span>Try direct even for Cloudflare IPs</span></label>
@@ -572,19 +586,48 @@ function renderLink() {
       <div class="kv"><span class="k">V2rayNG</span><span class="v">Settings → DNS settings → Remote DNS</span></div>
       <div class="kv"><span class="k">Chrome</span><span class="v">Privacy and security → Use secure DNS → Custom</span></div>
       <div class="notice" style="margin-top:12px">Android’s system Private DNS needs DoT on port 853, which a Worker cannot serve. Use this DoH URL inside V2rayNG/Chrome; for system-wide DNS, use a public DoT hostname or your own VPS.</div>
+      <div class="notice warn" style="margin-top:10px">This URL is for <b>direct</b> client DNS. Do not point a <b>tunneled</b> resolver at 1.1.1.1 or cloudflare-dns.com: a Worker cannot dial Cloudflare IP ranges. Generated profiles use 8.8.8.8 / 9.9.9.9 for tunneled DNS.</div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head"><h2>Recommended client settings</h2><span class="spacer"></span>${badge('Copy these', 'ok')}</div>
+      <div class="kv"><span class="k">Remote DNS (DoH)</span><span class="v mono">${esc(dnsUrl() || 'set the edge host first')}</span></div>
+      <div class="kv"><span class="k">Block QUIC / UDP 443</span><span class="v">On</span></div>
+      <div class="kv"><span class="k">Android Private DNS</span><span class="v">Off (or Automatic)</span></div>
+      <div class="kv"><span class="k">V2rayNG mode</span><span class="v">Core Xray, Mode VPN, Routing Global</span></div>
+      <div class="notice info" style="margin-top:12px">Plain-link imports now resolve names too: the edge answers UDP/53 DNS through DoH. Every other UDP flow is refused on purpose so Chrome retries over TCP.</div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head"><h2>Which app should I use?</h2><span class="spacer"></span><span class="faint">Xray JSON array import</span></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Client</th><th>Platform</th><th>Import</th><th>Minimum</th></tr></thead>
+          <tbody>
+            <tr><td><strong>v2rayNG</strong></td><td>Android</td><td>Xray JSON file or subscription</td><td class="mono">1.8.5+</td></tr>
+            <tr><td><strong>v2rayN</strong></td><td>Windows</td><td>Xray JSON file</td><td class="mono">6.23+</td></tr>
+            <tr><td><strong>MahsaNG</strong></td><td>Android</td><td>Xray JSON file (Knocker core)</td><td>recent release</td></tr>
+            <tr><td><strong>Streisand</strong></td><td>iOS</td><td>Xray JSON file</td><td>recent release</td></tr>
+            <tr><td><strong>sing-box</strong></td><td>all</td><td>sing-box JSON</td><td class="mono">1.12+</td></tr>
+            <tr><td><strong>Hiddify</strong></td><td>all</td><td>subscription (sing-box core)</td><td class="mono">2.0+</td></tr>
+            <tr><td><strong>Karing</strong></td><td>Android / iOS</td><td>subscription</td><td>recent release</td></tr>
+            <tr><td><strong>NekoBox</strong></td><td>Android</td><td>subscription (sing-box)</td><td class="mono">1.3+</td></tr>
+            <tr><td><strong>husi</strong></td><td>iOS</td><td>sing-box JSON</td><td>recent release</td></tr>
+            <tr><td><strong>Clash Meta / Mihomo</strong></td><td>all</td><td>Clash YAML</td><td class="mono">1.18+</td></tr>
+            <tr><td><strong>Clash Verge Rev</strong></td><td>desktop</td><td>Clash YAML</td><td class="mono">2.0+</td></tr>
+            <tr><td><strong>FlClash</strong></td><td>all</td><td>Clash YAML</td><td>recent release</td></tr>
+            <tr><td><strong>Stash</strong></td><td>iOS</td><td>Clash YAML</td><td>recent release</td></tr>
+            <tr><td><strong>WireGuard / Amnezia / WG Tunnel</strong></td><td>all</td><td>WireGuard profile (if configured)</td><td>current release</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="notice" style="margin-top:12px">“recent release” means the project does not publish a stable minimum; use the latest. ECH needs Xray, sing-box 1.13+ or Mihomo 1.19.20+. Mux must stay off.</div>
     </div>
 
     <div class="panel warn">
-      <div class="panel-head"><h2>Chrome / Android apps fail, but Telegram works?</h2></div>
-      <p style="margin:0 0 10px"><b>This edge is TCP-only.</b> Telegram works because it uses TCP. Chrome and many apps try <b>QUIC (UDP 443)</b> and <b>UDP DNS</b>, which a Cloudflare Worker cannot carry. Use the downloaded Android profile and configure the phone as follows:</p>
-      <ol class="checklist">
-        <li><b>V2rayNG:</b> select the imported profile, set <b>Core</b> to <b>Xray</b>, and choose <b>VPN mode</b> (not Proxy-only mode). Accept Android’s VPN permission prompt.</li>
-        <li><b>Routing:</b> choose <b>Global/Proxy</b>; leave <b>Bypass LAN</b> on. Enable <b>Block UDP 443</b> if your V2rayNG version exposes it.</li>
-        <li><b>DNS:</b> set Remote DNS to the Private DNS URL above. Keep Android system Private DNS <b>Off</b> or <b>Automatic</b>.</li>
-        <li><b>Chrome:</b> keep Secure DNS on <b>Automatic</b> or <b>Off</b> so V2rayNG VPN DNS handles it; do not use a browser-only proxy setting.</li>
-        <li>Stop/start V2rayNG, then test <b>google.com</b> or <b>github.com</b> in an incognito tab.</li>
-      </ol>
-      <p style="margin:10px 0 0"><b>Do not test example.com:</b> example.com is itself hosted on Cloudflare, so a direct Worker cannot reach it. That is expected, not a client problem.</p>
+      <div class="panel-head"><h2>What still cannot work</h2></div>
+      <p style="margin:0 0 10px"><b>UDP is not relayed</b> except DNS on port 53 (answered through DoH). QUIC/HTTP3, WireGuard, game traffic and Telegram calls need a UDP-capable server. Chrome and normal apps work because they fall back to TCP/TLS.</p>
+      <p style="margin:0">A destination that is <b>itself hosted on Cloudflare</b> cannot be reached by a Worker directly. Add a Raw ProxyIP (BPB), a SOCKS5/HTTP relay, or a NAT64 prefix under <b>IPs &amp; proxies</b>. <b>Do not test example.com</b> for that reason.</p>
     </div>
 
     <div class="panel">
@@ -614,7 +657,7 @@ function renderUsers() {
                 <td class="mono">${esc(user.token.slice(0, 10))}…</td>
                 <td>${user.nodeIds.length ? user.nodeIds.length : 'all enabled'}</td>
                 <td>${user.expiresAt ? esc(user.expiresAt.slice(0, 10)) : 'never'}</td>
-                <td>${user.enabled ? badge('Active', 'ok') : badge('Disabled', 'off')}</td>
+                <td>${badge(userState(user).label, userState(user).kind)}</td>
                 <td class="right"><div class="btn-row" style="justify-content:flex-end">
                   <button class="btn small" data-action="copy" data-value="${esc(subUrl(user.token))}">${icon('link', 14)} Sub</button>
                   <button class="btn small" data-action="edit-user" data-id="${esc(user.id)}">${icon('edit', 14)} Edit</button>
@@ -633,7 +676,8 @@ function renderUserEditor() {
   return `
     <form data-form="user" data-id="${esc(u.id)}">
       <div class="panel">
-        <div class="panel-head"><h2>User</h2><span class="spacer"></span>${u.enabled ? badge('Active', 'ok') : badge('Disabled', 'off')}</div>
+        <div class="panel-head"><h2>User</h2><span class="spacer"></span>${badge(userState(u).label, userState(u).kind)}</div>
+        ${userState(u).label === 'Expired' ? '<div class="notice warn" style="margin-bottom:12px">This subscription expired. The edge already stops serving its token; extend the expiry and save to restore it.</div>' : ''}
         <div class="form-grid">
           <label class="field"><span>Name</span><input type="text" name="name" value="${esc(u.name)}" required maxlength="64"></label>
           <label class="check"><input type="checkbox" name="enabled" ${u.enabled ? 'checked' : ''}><span>Enabled</span></label>
@@ -741,6 +785,13 @@ sudo ss -ltnp | grep ':443'`;
         <label class="field full"><span>IPs (one per line or comma separated)</span><textarea name="addresses" class="code" placeholder="104.16.1.1&#10;2606:4700::1"></textarea></label>
         <div class="field full"><button class="btn" type="submit">${icon('plus', 14)} Save IPs</button></div>
       </form>
+      <div class="notice" style="margin-top:12px"><b>Find clean IPs:</b> download the helper for your OS, run it, then paste the fastest lines above.
+        <div class="btn-row" style="margin-top:8px">
+          <a class="btn small" href="${BASE}/api/scanner?os=linux">Linux / macOS helper</a>
+          <a class="btn small" href="${BASE}/api/scanner?os=windows">Windows helper</a>
+          <button type="button" class="btn small" data-action="check-ip">${icon('globe', 14)} My exit IP</button>
+        </div>
+      </div>
       <div class="table-wrap" style="margin-top:14px">
         <table><thead><tr><th>List</th><th>IPs</th><th></th></tr></thead><tbody>
           ${S.ipPools.map((p) => `<tr><td><strong>${esc(p.name)}</strong><div class="sub">${esc(p.tag || '')}</div></td><td class="mono">${p.addresses.slice(0, 4).map(esc).join(', ')}${p.addresses.length > 4 ? ` … +${p.addresses.length - 4}` : ''}</td><td class="right"><button class="btn small danger" data-action="del-pool" data-id="${esc(p.id)}">${icon('trash', 14)}</button></td></tr>`).join('') || '<tr><td colspan="3" class="empty">No IPs yet. That is fine — use Automatic in a server.</td></tr>'}
@@ -788,6 +839,8 @@ sudo ss -ltnp | grep ':443'`;
           ${S.upstreams.map((u) => `<tr><td><strong>${esc(u.name)}</strong></td><td>${badge(u.type)}</td><td class="mono">${esc(u.host)}:${u.port}</td><td class="right"><div class="btn-row" style="justify-content:flex-end"><button class="btn small" data-action="test-upstream" data-id="${esc(u.id)}">${icon('zap', 14)} Test</button><button class="btn small danger" data-action="del-upstream" data-id="${esc(u.id)}">${icon('trash', 14)}</button></div></td></tr>`).join('') || '<tr><td colspan="4" class="empty">No proxy IPs yet. Most users do not need one.</td></tr>'}
         </tbody></table>
       </div>
+      <div class="panel-head" style="margin-top:14px"><h2>ProxyIP pool health</h2><span class="spacer"></span><button class="btn small" data-action="test-pool">${icon('zap', 14)} Test all ProxyIPs</button></div>
+      <div id="pool-results" class="notice">Tests run from this panel Worker: TCP connect latency to every Raw ProxyIP. Choose “Random from ProxyIP pool” in a server to spread connections across them.</div>
     </div>
 
     <div class="panel">
@@ -835,7 +888,7 @@ function renderSettings() {
         <div class="panel-head"><h2>Client defaults</h2></div>
         <div class="form-grid three">
           <label class="field"><span>uTLS fingerprint</span><select name="defaultFingerprint">${['chrome', 'firefox', 'safari', 'edge', 'ios', 'android', 'random'].map((f) => option(f, f, s.defaultFingerprint)).join('')}</select></label>
-          <label class="field"><span>ALPN</span><input type="text" name="defaultAlpn" value="${esc((s.defaultAlpn || []).join(', '))}" class="mono"></label>
+          <label class="field"><span>ALPN</span><input type="text" name="defaultAlpn" value="${esc((s.defaultAlpn || []).join(', '))}" class="mono"><span class="help">Keep http/1.1; WebSocket needs it.</span></label>
           <label class="field"><span>Early data</span><input type="number" name="defaultEarlyData" value="${s.defaultEarlyData || 0}" min="0" max="4096"></label>
         </div>
       </div>
@@ -848,11 +901,15 @@ function renderSettings() {
           <label class="check"><input type="checkbox" name="allowLan" ${s.allowLan ? 'checked' : ''}><span>Allow LAN</span></label>
           <label class="check"><input type="checkbox" name="tcpFastOpen" ${s.tcpFastOpen ? 'checked' : ''}><span>TCP Fast Open</span></label>
           <label class="check"><input type="checkbox" name="liveSessions" ${s.liveSessions !== false ? 'checked' : ''}><span>Track live sessions</span></label>
+          <label class="check"><input type="checkbox" name="clientTun" ${s.clientTun ? 'checked' : ''}><span>TUN inbound in sing-box / Clash profiles</span></label>
           <label class="field"><span>Best ping interval (minutes)</span><input type="number" name="pingInterval" value="${s.pingInterval || 0}" min="0" max="1440"><span class="help">0 disables latency checks.</span></label>
-          <label class="field full"><span>Private DNS URL (DoH)</span><input type="text" name="privateDnsUrl" value="${esc(s.privateDnsUrl || '')}" class="mono" placeholder="https://.../dns-query"><span class="help">Used by full client profiles when Remote DNS is empty.</span></label>
-          <label class="field"><span>Remote DNS</span><input type="text" name="remoteDns" value="${esc(s.remoteDns || '')}" class="mono" placeholder="Leave empty to use Private DNS"><span class="help">HTTPS resolver URL for generated profiles.</span></label>
+          <label class="field full"><span>Private DNS URL (DoH)</span><input type="text" name="privateDnsUrl" value="${esc(s.privateDnsUrl || '')}" class="mono" placeholder="https://.../dns-query"><span class="help">Used by full client profiles when Remote DNS is empty. For direct client use only: a resolver you reach <b>through</b> the tunnel must not be Cloudflare-hosted (1.1.1.1, cloudflare-dns.com), because a Worker cannot dial Cloudflare IPs. Generated profiles use 8.8.8.8 / 9.9.9.9 for tunneled DNS.</span></label>
+          <label class="field"><span>Remote DNS</span><input type="text" name="remoteDns" value="${esc(s.remoteDns || '')}" class="mono" placeholder="Leave empty to use Private DNS"><span class="help">HTTPS resolver URL for generated profiles. A Cloudflare-hosted resolver is skipped for tunneled DNS and kept only for direct use. Leave empty for 8.8.8.8 / 9.9.9.9.</span></label>
           <label class="field"><span>Custom CDN</span><input type="text" name="customCdn" value="${esc(s.customCdn || '')}" class="mono" placeholder="cdn.example.com or IP"><span class="help">Overrides the address for workers.dev nodes. SNI/Host stay the edge host.</span></label>
           <label class="field"><span>Fallback domain</span><input type="text" name="fallbackDomain" value="${esc(s.fallbackDomain || '')}" class="mono" placeholder="example.com"><span class="help">Unknown edge paths are fetched from this site.</span></label>
+          <label class="field full"><span>Camouflage reverse proxy</span><input type="text" name="camouflageUrl" value="${esc(s.camouflageUrl || '')}" class="mono" placeholder="https://example.org"><span class="help">Unknown paths are proxied to this public HTTPS site so the edge looks like it. Leave empty for the static cover. Some sites block Workers; test before relying on it.</span>
+            <div class="btn-row" style="margin-top:6px"><button type="button" class="btn small" data-action="test-camouflage">${icon('zap', 14)} Test camouflage site</button></div>
+          </label>
         </div>
         <details class="panel" style="margin-top:14px;background:var(--panel-2)">
           <summary>Chain proxy (client-side)</summary>
@@ -867,7 +924,55 @@ function renderSettings() {
             <div class="notice">Download a full Xray, sing-box or Mihomo profile to use the chain proxy.</div>
           </div>
         </details>
-        <div class="notice" style="margin-top:12px">Full profiles listen on port 1080 (Xray or sing-box) or 7890 (Mihomo). Local DNS adds port 1053. Allow LAN binds the listeners to all IPv4 interfaces.</div>
+        <div class="notice" style="margin-top:12px">Full profiles listen on port 1080 (Xray or sing-box) or 7890 (Mihomo). Local DNS adds port 1053. Allow LAN binds the listeners to all IPv4 interfaces. The optional TUN inbound needs root on desktop, so it is off by default; Android clients manage their own VPN interface.</div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h2>Routing &amp; DNS</h2><span class="spacer"></span><span class="faint">Xray · sing-box · Clash</span></div>
+        <div class="notice info" style="margin-bottom:12px">These build the rule set inside every generated profile. Order is fixed: DNS → private IPs → block → domestic bypass → sanction → QUIC/UDP → proxy.</div>
+        <div class="form-grid three">
+          <label class="check"><input type="checkbox" name="bypassIran" ${s.bypassIran ? 'checked' : ''}><span>Bypass Iran (direct)</span></label>
+          <label class="check"><input type="checkbox" name="bypassChina" ${s.bypassChina ? 'checked' : ''}><span>Bypass China (direct)</span></label>
+          <label class="check"><input type="checkbox" name="bypassRussia" ${s.bypassRussia ? 'checked' : ''}><span>Bypass Russia (direct)</span></label>
+          <label class="check"><input type="checkbox" name="blockAds" ${s.blockAds ? 'checked' : ''}><span>Block ads</span></label>
+          <label class="check"><input type="checkbox" name="blockMalware" ${s.blockMalware ? 'checked' : ''}><span>Block malware</span></label>
+          <label class="check"><input type="checkbox" name="blockPhishing" ${s.blockPhishing ? 'checked' : ''}><span>Block phishing</span></label>
+          <label class="check"><input type="checkbox" name="blockPorn" ${s.blockPorn ? 'checked' : ''}><span>Block adult content</span></label>
+          <label class="check"><input type="checkbox" name="blockCrypto" ${s.blockCrypto ? 'checked' : ''}><span>Block miners</span></label>
+          <label class="check"><input type="checkbox" name="blockQuic" ${s.blockQuic ? 'checked' : ''}><span>Block QUIC / UDP</span></label>
+        </div>
+        <div class="form-grid three" style="margin-top:12px">
+          <label class="check"><input type="checkbox" name="sanctionBypass" ${s.sanctionBypass ? 'checked' : ''}><span>Sanction bypass (AI / dev sites)</span></label>
+          <label class="check"><input type="checkbox" name="useLocalDns" ${s.useLocalDns ? 'checked' : ''}><span>Use a local DNS for bypass domains</span></label>
+          <label class="check"><input type="checkbox" name="fakeDns" ${s.fakeDns ? 'checked' : ''}><span>Fake DNS (Clash only; breaks some apps)</span></label>
+          <label class="field"><span>Anti-sanction DoH</span><input type="text" name="antiSanctionDns" value="${esc(s.antiSanctionDns || '')}" class="mono" placeholder="https://9.9.9.9/dns-query"></label>
+          <label class="field"><span>Local DNS address</span><input type="text" name="localDnsAddress" value="${esc(s.localDnsAddress || '')}" class="mono" placeholder="10.0.0.2"><span class="help">Used only for bypass domains. Leave empty to skip.</span></label>
+        </div>
+        <div class="form-grid three" style="margin-top:12px">
+          <label class="field full"><span>Custom bypass (one per line: domain, full:, keyword:, regexp:, CIDR)</span><textarea name="customBypass" class="code" style="min-height:80px">${esc(s.customBypass || '')}</textarea></label>
+          <label class="field full"><span>Custom block</span><textarea name="customBlock" class="code" style="min-height:80px">${esc(s.customBlock || '')}</textarea></label>
+          <label class="field full"><span>Custom sanction bypass</span><textarea name="customSanction" class="code" style="min-height:80px">${esc(s.customSanction || '')}</textarea></label>
+        </div>
+        <details class="panel" style="margin-top:12px;background:var(--panel-2)">
+          <summary>Geo assets and stale data</summary>
+          <div class="details-body"><div class="notice">Xray needs <span class="mono">geosite.dat</span>/<span class="mono">geoip.dat</span>, sing-box downloads <span class="mono">.srs</span> rule sets, and Clash Meta downloads its geo database. If a client says a rule set is missing, update the geo assets in the app (v2rayNG: Settings → Geo asset files; sing-box/Clash: restart once online). Profiles keep working with the built-in lists until the download succeeds.</div></div>
+        </details>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h2>Profile generation</h2><span class="spacer"></span><span class="faint">many configs from one setup</span></div>
+        <div class="form-grid three">
+          <label class="field"><span>Client ports</span><input type="text" name="clientPorts" value="${esc((s.clientPorts || [443]).join(', '))}" class="mono"><span class="help">TLS: 443/8443/2053/2083/2087/2096. One config per port.</span></label>
+          <label class="field"><span>IP version</span><select name="ipVersion">${option('both', 'IPv4 + IPv6', s.ipVersion)}${option('v4', 'IPv4 only', s.ipVersion)}${option('v6', 'IPv6 only', s.ipVersion)}</select></label>
+          <label class="field"><span>Best-ping probe (seconds)</span><input type="number" name="probeIntervalSeconds" value="${Number(s.probeIntervalSeconds) || 30}" min="10" max="90"><span class="help">10–90 s. Used by the Best Ping config.</span></label>
+          <label class="check"><input type="checkbox" name="bestPing" ${s.bestPing !== false ? 'checked' : ''}><span>Generate a Best Ping config</span></label>
+          <label class="check"><input type="checkbox" name="includeServerless" ${s.includeServerless !== false ? 'checked' : ''}><span>Include direct (worker-less) fragment configs</span></label>
+          <label class="field"><span>TLS fragment profile</span><select name="fragmentProfile">${option('off', 'Off', s.fragmentProfile)}${option('low', 'Low (10 B / 1 ms)', s.fragmentProfile)}${option('medium', 'Medium (100 B / 2 ms)', s.fragmentProfile)}${option('high', 'High (200 B / 5 ms)', s.fragmentProfile)}${option('severe', 'Severe (400 B / 10 ms)', s.fragmentProfile)}${option('custom', 'Custom', s.fragmentProfile)}</select></label>
+          <label class="field"><span>Fragment length (bytes)</span><input type="number" name="fragmentLength" value="${Number(s.fragmentLength) || 100}" min="1" max="500"></label>
+          <label class="field"><span>Fragment delay (ms)</span><input type="number" name="fragmentDelay" value="${Number(s.fragmentDelay) || 0}" min="0" max="30"></label>
+          <label class="field"><span>Fragment packets</span><select name="fragmentPackets">${option('tlshello', 'tlshello', s.fragmentPackets)}${option('1-3', '1-3', s.fragmentPackets)}</select></label>
+          <label class="field"><span>Max split</span><input type="number" name="fragmentMaxSplit" value="${Number(s.fragmentMaxSplit) || 0}" min="0" max="500"><span class="help">0 = client default.</span></label>
+        </div>
       </div>
 
       <div class="panel">
@@ -877,6 +982,7 @@ function renderSettings() {
           <label class="check"><input type="checkbox" name="allowCfDest" ${s.allowCfDest ? 'checked' : ''}><span>Attempt direct to Cloudflare IPs</span></label>
           <label class="field"><span>Max header bytes</span><input type="number" name="maxHeaderBytes" value="${s.maxHeaderBytes}" min="1024" max="16384"></label>
           <label class="field"><span>Daily relay limit (GiB)</span><input type="number" name="dailyLimitGiB" value="${Number(s.dailyLimitGiB) || 0}" min="0" max="1048576" step="0.01"><span class="help">Shared across all CVS traffic. 0 means unlimited. The edge closes active connections after the measured cap is reached.</span></label>
+          <label class="field"><span>DoH queries per connection</span><input type="number" name="dohSubrequestBudget" value="${Number.isFinite(Number(s.dohSubrequestBudget)) ? Number(s.dohSubrequestBudget) : 40}" min="0" max="10000"><span class="help">Subrequest safety valve. Free plan allows 50 subrequests per invocation; 40 is the safe default. The edge answers from cache, then closes the connection cleanly so the client reconnects with a fresh budget. 0 disables the guard (Workers Paid).</span></label>
         </div>
       </div>
 
@@ -927,6 +1033,18 @@ function renderSettings() {
     </div>
 
     <div class="panel">
+      <div class="panel-head"><h2>Settings tools</h2></div>
+      <div class="notice info" style="margin-bottom:12px">Export a backup, restore it, or reset every setting to the shipped defaults. Nodes, users and IP lists are kept on reset; cover HTML and routing go back to defaults.</div>
+      <div class="btn-row">
+        <a class="btn" href="${BASE}/api/backup">${icon('download', 15)} Export all</a>
+        <button type="button" class="btn" data-action="restore">${icon('upload', 15)} Import backup</button>
+        <button type="button" class="btn" data-action="reset-settings">${icon('refresh', 15)} Reset settings</button>
+        <button type="button" class="btn" data-action="check-ip">${icon('globe', 15)} My exit IP</button>
+      </div>
+      <div class="notice" style="margin-top:10px">Import/export uses the same JSON as before, so old backups keep working. Settings-only export: <span class="mono">/api/backup?settings=1</span>.</div>
+    </div>
+
+    <div class="panel">
       <div class="panel-head"><h2>Session</h2></div>
       <div class="kv"><span class="k">Session</span><span class="v">HMAC-signed, HttpOnly, Secure, SameSite=Strict, 12 hours.</span></div>
       <div class="kv"><span class="k">Logging</span><span class="v">The edge does not log destinations, UUIDs, or paths. The panel stores an audit log of configuration changes only.</span></div>
@@ -966,6 +1084,37 @@ function renderAudit() {
       <div class="table-wrap"><table><thead><tr><th>When</th><th>Action</th><th>Detail</th></tr></thead><tbody>
         ${rows.map((a) => `<tr><td class="nowrap">${esc(fmt(a.at))}</td><td>${badge(a.action)}</td><td class="muted">${esc(a.detail)}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">No changes yet.</td></tr>'}
       </tbody></table></div>
+    </div>`;
+}
+
+
+function renderFaq() {
+  const items = [
+    ['Chrome works but a site hangs', 'QUIC is probably not blocked. Enable “Block QUIC / UDP” and re-download the Xray JSON. Chrome falls back to TCP within about a second when UDP/443 is refused.'],
+    ['example.com fails, everything else works', 'example.com is hosted on Cloudflare. A Worker cannot dial Cloudflare ranges. Add a Raw ProxyIP or a NAT64 prefix under IPs & proxies — or ignore it.'],
+    ['Telegram text works, calls do not', 'Calls are UDP. A Worker relays TCP and DNS/53 only. Calls need a UDP-capable server (VPS with VLESS + Reality, or a WireGuard/WARP endpoint of your own).'],
+    ['Client says “geo assets missing”', 'Update the geo databases in the app: v2rayNG → Settings → Geo asset files; sing-box/Clash download rule sets on first run. Profiles still work with the built-in rules until then.'],
+    ['Mux must stay off', 'CVS does not implement Xray smux. Every generated profile disables it. If you enable Mux in the client, connections break.'],
+    ['Which DNS format goes where', 'Remote DNS accepts a DoH URL (https://…/dns-query). Through-the-tunnel resolvers must not be Cloudflare-hosted; generated profiles use 8.8.8.8 / 9.9.9.9.'],
+    ['Tuning fragment for a strict ISP', 'Start at Low; if the connection dies during the handshake try Medium/High, then Severe. Higher values slow the handshake. “Direct · TLS fragment” configs work without a Worker.'],
+    ['ChatGPT / Claude / Gemini fail', 'They sit behind Cloudflare. Turn on “Sanction bypass”, set an anti-sanction DoH, and add a clean ProxyIP. The rule resolves them through the anti-sanction resolver and connects directly.'],
+    ['IPv6 on or off', 'Some mobile operators are more reliable on IPv6, others break. Generate both (IP version = both) and switch in the client if a network misbehaves.'],
+    ['Error 1101 / 1027 / 1102', '1101: the Worker threw. 1027: daily request limit (Free). 1102: CPU limit. See Cloudflare → Workers → Metrics → Errors. Paid raises CPU to 30 s by default.'],
+    ['I forgot the panel password', 'Run bash install.sh --reset-password. It keeps data and rotates only the panel password and session secret.'],
+    ['The client disconnects every few minutes', 'Either the DoH subrequest budget closed the tunnel cleanly (code 1001 — raise “DoH queries per connection”) or Cloudflare rotated the runtime (up to 20 min). Enable auto-reconnect in the client.'],
+    ['Subscription stopped working', 'The user may be disabled or expired (Users → status), the token rotated, or the state not published. Publish and refresh the subscription.'],
+    ['Nothing loads after a deploy', 'KV propagates in ~30 s. Wait and publish again. Check that the client still has the right path and UUID.']
+  ];
+  return `
+    <div class="panel">
+      <div class="panel-head"><h2>FAQ & troubleshooting</h2><span class="spacer"></span><span class="faint">${items.length} answers</span></div>
+      <div class="stack">
+        ${items.map(([question, answer]) => `<details class="panel" style="background:var(--panel-2)"><summary>${esc(question)}</summary><div class="details-body"><p style="margin:0">${esc(answer)}</p></div></details>`).join('')}
+      </div>
+    </div>
+    <div class="panel warn">
+      <div class="panel-head"><h2>Still stuck?</h2></div>
+      <p style="margin:0">Collect: client name and version, error text, panel → History (last changes), and whether Telegram works while Chrome does not. That single fact separates a DNS/QUIC problem from a credentials problem.</p>
     </div>`;
 }
 
@@ -1101,6 +1250,7 @@ function parseNodeForm(form) {
       echConfig,
       sni,
       host,
+      echServerName: String(fd.get('echServerName') || '').trim(),
       alpn: parseList(fd.get('alpn')),
       fingerprint: String(fd.get('fingerprint') || 'chrome'),
       fragment: fd.get('fragment') === 'on'
@@ -1244,11 +1394,13 @@ async function handleForm(form) {
       localDns: fd.get('localDns') === 'on',
       allowLan: fd.get('allowLan') === 'on',
       tcpFastOpen: fd.get('tcpFastOpen') === 'on',
+      clientTun: fd.get('clientTun') === 'on',
       liveSessions: fd.get('liveSessions') === 'on',
       remoteDns: String(fd.get('remoteDns') || '').trim(),
       pingInterval: Number(fd.get('pingInterval')) || 0,
       customCdn: String(fd.get('customCdn') || '').trim(),
       fallbackDomain: String(fd.get('fallbackDomain') || '').trim(),
+      camouflageUrl: String(fd.get('camouflageUrl') || '').trim(),
       chainProxy: {
         type: String(fd.get('chainType') || ''),
         host: String(fd.get('chainHost') || '').trim(),
@@ -1259,6 +1411,36 @@ async function handleForm(form) {
       blockPorts: parseList(fd.get('blockPorts')).map(Number).filter((p) => Number.isInteger(p)),
       allowCfDest: fd.get('allowCfDest') === 'on',
       maxHeaderBytes: Number(fd.get('maxHeaderBytes')) || 4096,
+      clientPorts: parseList(fd.get('clientPorts')).map(Number).filter((port) => Number.isInteger(port)),
+      ipVersion: String(fd.get('ipVersion') || 'both'),
+      bestPing: fd.get('bestPing') === 'on',
+      probeIntervalSeconds: Number(fd.get('probeIntervalSeconds')) || 30,
+      includeServerless: fd.get('includeServerless') === 'on',
+      fragmentProfile: String(fd.get('fragmentProfile') || 'off'),
+      fragmentLength: Number(fd.get('fragmentLength')) || 100,
+      fragmentDelay: Number(fd.get('fragmentDelay')) || 0,
+      fragmentPackets: String(fd.get('fragmentPackets') || 'tlshello'),
+      fragmentMaxSplit: Number(fd.get('fragmentMaxSplit')) || 0,
+      bypassIran: fd.get('bypassIran') === 'on',
+      bypassChina: fd.get('bypassChina') === 'on',
+      bypassRussia: fd.get('bypassRussia') === 'on',
+      blockAds: fd.get('blockAds') === 'on',
+      blockMalware: fd.get('blockMalware') === 'on',
+      blockPhishing: fd.get('blockPhishing') === 'on',
+      blockPorn: fd.get('blockPorn') === 'on',
+      blockCrypto: fd.get('blockCrypto') === 'on',
+      blockQuic: fd.get('blockQuic') === 'on',
+      sanctionBypass: fd.get('sanctionBypass') === 'on',
+      useLocalDns: fd.get('useLocalDns') === 'on',
+      fakeDns: fd.get('fakeDns') === 'on',
+      antiSanctionDns: String(fd.get('antiSanctionDns') || '').trim(),
+      localDnsAddress: String(fd.get('localDnsAddress') || '').trim(),
+      customBypass: String(fd.get('customBypass') || ''),
+      customBlock: String(fd.get('customBlock') || ''),
+      customSanction: String(fd.get('customSanction') || ''),
+      dohSubrequestBudget: fd.get('dohSubrequestBudget') === '' || fd.get('dohSubrequestBudget') === null
+        ? 40
+        : Math.max(0, Number(fd.get('dohSubrequestBudget')) || 0),
       dailyLimitGiB: Math.max(0, Number(fd.get('dailyLimitGiB')) || 0),
       coverEnabled: fd.get('coverEnabled') === 'on',
       coverHtml: String(fd.get('coverHtml') || ''),
@@ -1542,11 +1724,66 @@ async function handleAction(action, el) {
     return;
   }
   if (action === 'rotate-token') {
-    const input = document.getElementById('user-token');
-    if (input) {
-      input.value = token(24);
-      markDirty();
-      toast('New token generated. Save to apply.');
+    const form = document.querySelector('form[data-form="user"]');
+    const id = form?.dataset.id;
+    if (!id) return;
+    if (!confirm('Rotate this subscription token now?\n\nThe old link stops working immediately, a new link is published, and every device must import it again.')) return;
+    const result = await api('/users/rotate', { method: 'POST', body: { id } });
+    app.S = result.state;
+    app.META = result.meta;
+    app.dirty = false;
+    app.edit = app.S.users.find((user) => user.id === id) || app.edit;
+    toast('New token generated and published. Re-import the subscription.');
+    render();
+    return;
+  }
+  if (action === 'check-ip') {
+    try {
+      const result = await api('/ip');
+      const direct = result.direct?.ok ? result.direct.value : (result.direct?.error || 'unavailable');
+      const cf = result.cloudflare?.ok ? `${result.cloudflare.value.ip} (colo ${result.cloudflare.value.colo})` : 'unavailable';
+      toast(`Direct exit: ${direct} · Cloudflare path: ${cf}`, 'ok');
+    } catch (error) {
+      toast(error.message, 'err');
+    }
+    return;
+  }
+  if (action === 'reset-settings') {
+    if (!confirm('Reset every setting to the shipped defaults? Nodes, users and IP lists are kept.')) return;
+    const result = await api('/settings/reset', { method: 'POST', body: {} });
+    app.S = result.state;
+    app.META = result.meta;
+    app.dirty = false;
+    toast('Settings reset to defaults.');
+    render();
+    return;
+  }
+  if (action === 'test-camouflage') {
+    const form = document.querySelector('form[data-form="settings"]');
+    const value = form ? String(new FormData(form).get('camouflageUrl') || '').trim() : '';
+    if (!value) { toast('Enter a camouflage URL first.', 'err'); return; }
+    try {
+      const result = await api('/site', { method: 'POST', body: { url: value } });
+      toast(result.ok ? `Camouflage site answered ${result.status}` : `Site failed: ${result.error || result.status}`, result.ok ? 'ok' : 'err');
+    } catch (error) {
+      toast(error.message, 'err');
+    }
+    return;
+  }
+  if (action === 'test-pool') {
+    const box = document.getElementById('pool-results');
+    if (box) box.textContent = 'Testing…';
+    try {
+      const result = await api('/proxy-ip');
+      if (box) {
+        box.innerHTML = result.results.length
+          ? result.results.map((row) => `<div class="kv"><span class="k">${esc(row.name)}</span><span class="v mono">${esc(row.host)}:${row.port} — ${row.ok ? `${row.ms} ms` : `failed: ${esc(row.error)}`}</span></div>`).join('')
+          : 'No Raw ProxyIP saved yet.';
+      }
+      toast('Pool tested.', 'ok');
+    } catch (error) {
+      if (box) box.textContent = error.message;
+      toast(error.message, 'err');
     }
     return;
   }

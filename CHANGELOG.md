@@ -2,6 +2,110 @@
 
 All notable changes are documented here.
 
+## 1.10.0 — 2026-12-01
+
+### Many configs from one setup (clean-room, from public specs)
+
+- `/sub/<token>?format=xray` now returns a **JSON array of complete Xray configs**, each with `remarks`, so v2rayN / v2rayNG / MahsaNG / Streisand import many ready profiles from one URL. `format=xray-single` keeps the previous single-config shape.
+- Every config carries `version.min`, `policy` (connIdle 300, handshake 4, stats), `stats`, a `direct` freedom outbound with `domainStrategy: UseIP`, a `block` blackhole that answers HTTP, a `dns-out` hijack outbound, `routing.domainStrategy: IPIfNonMatch`, and `sockopt.happyEyeballs` (250 ms, interleave 2, max 4).
+- Configs are generated for the Worker address, every saved clean IP, each configured client port, IPv4/IPv6, plus a **Best Ping** config (observatory + leastPing, 10–90 s probe) and **chain variants** next to the originals.
+- sing-box and Clash profiles now include every variant and the same routing/DNS model.
+
+### Routing and DNS parity
+
+- Domestic bypass (Iran / China / Russia), LAN/private direct, ad/malware/phishing/adult/miner/QUIC blocking, configurable anti-sanction DoH with a direct rule, custom bypass/block/sanction rules (domain, `full:`, `keyword:`, `regexp:`, CIDR), optional local resolver for bypass domains, Fake DNS (Clash, off by default) and IPv6 on/off.
+- Emitted in a fixed, documented order per core: Xray (`geosite:`/`geoip:`), sing-box (`rule_set` + `dns.rules`), Clash (`GEOSITE`/`GEOIP` + `nameserver-policy`).
+
+### DPI resistance
+
+- TLS fragment profiles Low / Medium / High / Severe / Custom with validation (length ≤ 500, delay ≤ 30 ms, optional max split), plus a smart-fragment value set for latency racing.
+- Direct (“worker-less”) configs: freedom outbound + TLS fragment with Google and Quad9 DoH hosts entries. They survive an exhausted quota or a blocked workers.dev (HTTPS only).
+- Extra TLS/HTTP ports per client, ECH server-name override, and existing fingerprint/ALPN controls.
+- Camouflage reverse proxy for unknown paths with a reachability test button; the static cover remains the fallback.
+- `scripts/check-bundle.mjs` fails the build if a public Worker source contains identifying literals. This is a mitigation, not a guarantee — the protocol itself is visible to Cloudflare.
+
+### Edge and panel
+
+- ProxyIP **pool**: pick a random raw ProxyIP per connection, skip recently failed ones (60 s cooldown), one retry with another member, and a panel “Test all ProxyIPs” page that measures TCP latency from the Worker.
+- Panel: routing/DNS and profile-generation sections, client compatibility table, FAQ/troubleshooting page, clean-IP scanner helper download (Linux/macOS/Windows), exit-IP check, settings reset, and settings export.
+- New `CLEAN-ROOM.md`: what was read (public docs/specs only), what was written here, and what is deliberately different from the GPL project that inspired the feature list.
+
+### Fixed during this work
+
+- The relay helpers (`concat`, UUID parsing, IPv6 helpers) were restored after a bad refactor; the local e2e suite caught every WebSocket closing with `1011`.
+
+### Tests
+
+- 99 unit tests, including golden checks for the config array, rule order per core, DNS mapping, variants, fragment, serverless configs, custom rules and public-surface literals.
+- Local e2e remains 16/16.
+
+## 1.9.0 — 2026-12-01
+
+### Subrequest budget (Free-plan safety)
+
+- The DoH relay now counts subrequests per connection. Default budget is **40** of the Free plan's 50. At the limit it keeps serving cached answers, lets in-flight answers finish, then closes with **1001** so the client reconnects with a fresh allowance.
+- DoH queries are forwarded through a **service binding to the DNS Worker** (`DNS_SERVICE`). Service-binding subrequests count against the 1,000/request internal allowance instead of the 50/request external one. If the binding is missing or fails, the relay falls back to one direct fetch.
+- The answer cache honours the record TTL inside a 30 s – 1 h band, caches negative answers (NXDOMAIN/NODATA) for 10 s, and de-duplicates identical in-flight queries into one upstream call.
+- `Setup → DoH queries per connection` configures the budget (`0` = no guard, for Workers Paid).
+
+### Tunneled DNS never targets Cloudflare
+
+- Xray, sing-box and Clash profiles now use **8.8.8.8 / 9.9.9.9** for DNS that travels through the tunnel. `1.1.1.1`, `1.0.0.1` and `cloudflare-dns.com` are rejected by a new resolver guard (`packages/shared/src/resolvers.js`), because a Worker cannot dial Cloudflare IP ranges. A Cloudflare resolver is still used only for direct bootstrap (resolving the proxy endpoint itself).
+
+### CPU and throughput
+
+- The per-chunk traffic callback is synchronous: one `await` and one promise per relayed chunk removed from the hot path.
+- The VLESS/Trojan request bytes are read as a view, the header buffer is bounded, and nothing is logged or JSON-serialised per chunk.
+- New `scripts/bench-relay.mjs` micro-benchmark; measured on this machine: VLESS header parse ≈ 3.9 µs for a 4 KiB request, DNS query handling ≈ 2.8 µs, 16 KiB chunk pass-through ≈ 18 ns. The relay's JS cost per MB is dominated by the runtime, not by our code.
+- README and panel document Workers Paid limits (`[limits] cpu_ms`, `subrequests`) and Error 1102 symptoms.
+
+### Stability
+
+- New `ConnectionGuard` enforces the rule that a tunnel never needs more than one destination socket plus one fallback attempt, out of the platform's six simultaneous connections.
+- Early-data decoding moved to `packages/shared/src/early-data.js` with padding, list and size tests, and verified end to end with a raw WebSocket client (the browser API cannot send `Sec-WebSocket-Protocol` early data).
+- Xray profiles set `tcpNoDelay` and a 60 s TCP keepalive for long-lived tunnels.
+- Documented that Cloudflare runtime updates can drop long-lived WebSockets (up to 20 minutes grace) and that clients must reconnect.
+
+### Terms and account safety
+
+- README and panel now state that Cloudflare may limit or suspend accounts for undue burden or for getting around usage limits, recommend a separate account and low volume, and link the Developer Platform service-specific terms and subscription agreement without claiming the use is permitted.
+
+### Tests
+
+- 85 unit tests (subrequest budget, cache policy, de-duplication, service-binding fallback, resolver guard, connection guard, early data).
+- Local end-to-end suite extended to 15 checks: 200 DNS queries on one connection end with a clean `1001`, reconnect gets a fresh budget, and generated Xray/sing-box/Clash resolvers are never Cloudflare-hosted.
+
+## 1.8.0 — 2026-12-01
+
+### Fixed: Chrome and V2rayNG had no working DNS
+
+- **Edge accepts VLESS/Trojan UDP for destination port 53 only.** DNS messages are reframed as `[2-byte length][packet]`, forwarded to a DoH resolver over HTTPS, and answered in the same framing. Partial frames, 8 KiB bursts, a bounded 8-query in-flight window, a 4 s timeout and a TTL-aware answer cache (256 entries, transaction id rewritten per client) are handled. Nothing is logged.
+- **Every other UDP destination closes with 1008** so clients retry over TCP instead of hanging. This is what broke V2rayNG's default UDP DNS in VPN mode.
+- **Trojan is now implemented in the edge** (`CONNECT` and `UDP associate` for DNS/53) with a Workers-safe SHA-224. Previously the panel offered Trojan but the edge only spoke VLESS.
+- **Xray profile**: `socks` inbound now has `udp: true`; routing answers port 53 from the core's DoH resolver before blocking QUIC (UDP/443) and all other UDP; sniffing uses `routeOnly: false` so the edge resolves the real hostname; the resolver no longer leaks DNS direct, and the edge's own DoH URL is skipped to avoid a loop.
+- **sing-box profile**: `sniff` enabled, QUIC/UDP reject rules, optional TUN inbound (opt-in, needs root on desktop).
+- **Clash Meta profile**: `sniffer` with pure-IP parsing and destination override, `fake-ip` DNS, `proxy-server-nameserver`, `AND,((NETWORK,UDP),(DST-PORT,443)),REJECT` plus a UDP catch-all.
+
+### Security
+
+- Subscription tokens are compared in constant time against every stored key; tokens must carry at least 128 bits of entropy; `/api/users/rotate` rotates and publishes atomically.
+- Expired and disabled users are hidden from the published config and shown as **Expired** in the panel.
+- Private, loopback, link-local, metadata and NAT64/IPv4-mapped private destinations are refused by the edge (also re-checked after NAT64 resolution).
+- `schema.js` now validates every panel field (titles, ALPN, fingerprint, early data, update interval, cover/404 size, node/user/pool/upstream names and notes, credentials, ECH config, Trojan password, token) and clamps oversized stored values.
+- SPA escaping moved to `apps/panel/public/escape.js` with regression tests that fail if a dynamic attribute is not escaped.
+- Installer writes the registry, generated TOML files and the optional secrets file with mode `0600`; no password is written to disk unless `--save-secrets`; the Wrangler version is pinned and the binary that runs is verified.
+- New Worker names are neutral (`word-<hex>`), and the public cover/404 pages no longer carry the project name.
+
+### Reliability
+
+- Direct dial to a Cloudflare IP is skipped when a ProxyIP/NAT64 fallback exists instead of burning the full timeout; the direct connect timeout is 2.5 s.
+- Deleting or unpublishing the edge config takes effect immediately instead of being masked by the 30 s cache.
+- Relay traffic is batched in memory (256 KiB or 15 s) before one hub call, not one call per frame.
+
+### Verification
+
+- 68 unit tests, `node --check` on every JS file, and a dependency-free local end-to-end check (`scripts/local-edge-check.mjs`) covering TCP relay, UDP/53, UDP rejection, bad UUID, Trojan and the cover site.
+
 ## 1.7.3 — 2026-11-27
 
 - Added a strongly consistent live daily relay-traffic meter with upload/download totals and remaining shared budget.

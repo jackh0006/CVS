@@ -7,8 +7,8 @@ const COVER = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CVS Studio</title>
-<meta name="description" content="CVS Studio is an independent design and engineering practice.">
+<title>Juniper Studio — design & engineering</title>
+<meta name="description" content="Juniper Studio is an independent design and engineering practice.">
 <style>
 :root{color-scheme:light dark;--bg:#f7f7f5;--fg:#141414;--muted:#666;--line:#e3e3df;--card:#fff;--accent:#1f4fbf}
 @media (prefers-color-scheme:dark){:root{--bg:#0e0f10;--fg:#eceff3;--muted:#9aa3ad;--line:#24282d;--card:#15181b;--accent:#7aa2ff}}
@@ -28,7 +28,7 @@ footer{max-width:1040px;margin:0 auto;padding:34px 24px;border-top:1px solid var
 </style>
 </head>
 <body>
-<header><div class="logo">CVS<span>.</span></div><nav><a href="#work">Work</a><a href="#about">About</a><a href="#contact">Contact</a></nav></header>
+<header><div class="logo">Juniper<span>.</span></div><nav><a href="#work">Work</a><a href="#about">About</a><a href="#contact">Contact</a></nav></header>
 <main>
   <section class="hero">
     <div class="eyebrow">Independent studio · est. 2019</div>
@@ -42,7 +42,7 @@ footer{max-width:1040px;margin:0 auto;padding:34px 24px;border-top:1px solid var
     <div class="card"><h3>Advisory</h3><p>Short engagements for teams that need a second pair of eyes.</p></div>
   </section>
 </main>
-<footer><span>© <span id="y"></span> CVS Studio</span><span>hello@example.com</span></footer>
+<footer><span>© <span id="y"></span> Juniper Studio</span><span>hello@example.com</span></footer>
 <script>document.getElementById('y').textContent=new Date().getFullYear()</script>
 </body>
 </html>`;
