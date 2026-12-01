@@ -2,6 +2,24 @@
 
 All notable changes are documented here.
 
+## 1.11.0 — 2026-12-01
+
+### Panel redesign (zero build, zero runtime dependency)
+
+- **Design system**: `styles.css` rebuilt on tokens (colour, type, 4 px spacing, radius, elevation, motion, z-index) with logical properties throughout. Dark and light themes, `prefers-color-scheme` support, and a new **Effects** level (Full / Balanced / Light) that is auto-selected from device memory and Save-Data and removes blur, shadows and motion on weak phones.
+- **Shell**: sticky top bar, collapsible sidebar, bottom tab bar and slide-over drawer on phones, skip link, focus management on navigation, connection-lost banner.
+- **Command palette** (Ctrl/Cmd+K) with keyboard navigation, and copy-ready shortcuts.
+- **i18n**: English + Persian, RTL layout, language switch in the top bar and in Setup, locale-aware dates and numbers (Persian digits), `dir`/`lang` applied before first paint.
+- **Accessibility**: labelled icon buttons, ARIA landmarks, `aria-current`, live-region toasts, 44 px touch targets on mobile, visible focus rings, reduced-motion support.
+- **Screens**: login (neutral title, password reveal), dashboard (health card, quick actions), link page (QR + per-format actions), users/nodes/settings/addresses/sessions/audit/FAQ restyled without changing behaviour.
+- **Security**: CSP kept and extended (`object-src 'none'`, `frame-ancestors 'none'`, `base-uri 'none'`, `form-action 'self'`, no inline scripts), `Permissions-Policy` and COOP headers, versioned assets cached `immutable`, everything else `no-store`, neutral browser title.
+- **Developer checks**: `scripts/check-ui.mjs` fails the build on colour literals outside tokens, unknown classes, remote assets, inline handlers or missing translations; `scripts/ui-check.mjs` drives real Chrome, captures 27 screenshots into `docs/screens/` and fails on console errors, CSP violations, overflow, contrast or touch-target regressions.
+- The panel now returns an empty session/usage payload instead of `503` when the session hub is not deployed, so local previews have no console noise.
+
+### Upgrade
+
+`git pull --ff-only` then `bash install.sh --mode update --yes`. The redesign ships as static files; no data migration is needed. Open the panel once and pick **Setup → Appearance** if you want a specific theme, language or effects level.
+
 ## 1.10.1 — 2026-12-01
 
 - Added the **Smart Fragment** config: one Xray profile that races ~20 fragment

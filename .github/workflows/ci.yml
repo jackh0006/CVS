@@ -34,6 +34,9 @@ jobs:
       - name: Public-surface literal check
         run: node scripts/check-bundle.mjs
 
+      - name: UI consistency (tokens, classes, i18n parity, no remote assets)
+        run: node scripts/check-ui.mjs
+
       - name: Bundle the edge Worker
         run: |
           sed \

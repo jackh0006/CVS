@@ -11,6 +11,11 @@
   <img src="docs/assets/architecture.svg" alt="CVS architecture: clients → Cloudflare edge → cvs-edge Worker → destination; panel controls KV" width="100%">
 </p>
 
+<p align="center">
+  <img src="docs/screens/1366-dark-dashboard.png" alt="Control panel dashboard" width="72%">
+  <img src="docs/screens/360-dark-dashboard.png" alt="Dashboard on a phone" width="20%">
+</p>
+
 The panel is the **control plane**. The edge Worker is the **data plane**. They share one KV namespace, so publishing a node does not redeploy the edge.
 
 ---
@@ -55,6 +60,7 @@ Then, in the panel:
 - **DNS that works:** the edge answers UDP/53 through DoH with a subrequest budget; profiles resolve DNS in the core over non-Cloudflare resolvers (8.8.8.8 / 9.9.9.9).
 - **ProxyIP pool** for Cloudflare-hosted sites, with health tracking and a latency test page.
 - **Panel extras:** client compatibility table, FAQ/troubleshooting, clean-IP scanner generator, exit-IP check, settings export/reset.
+- **Modern control panel:** design-token UI with dark/light themes, English + Persian (RTL), a command palette (Ctrl/Cmd+K), effects levels for old phones, and a UI consistency gate in CI. Screenshots of every screen live in `docs/screens/`; the device checklist is [docs/UI-DEVICE-MATRIX.md](docs/UI-DEVICE-MATRIX.md).
 
 ## Update without rebuilding your setup
 
@@ -519,7 +525,7 @@ State lives in **one KV key** (`panel:state`) plus the compiled **`edge:config`*
 ## Development
 
 ```bash
-npm test                         # 100 unit tests, no dependencies
+npm test                         # 107 unit tests, no dependencies
 npm run check                    # node --check on every JS file
 npx wrangler@4.70.0 dev --config apps/panel/wrangler.test.toml --local
 ```
