@@ -62,4 +62,4 @@ node scripts/verify.mjs          # everything, writes docs/verification/
 ## Security
 
 Never open a public issue for a vulnerability. Use GitHub private vulnerability
-reporting — see `SECURITY.md`.
+reporting — see `.github/SECURITY.md`.

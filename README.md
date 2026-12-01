@@ -675,7 +675,7 @@ CVS is a self-hosted relay that runs on **your own** Cloudflare account. You are
 
 ## Security
 
-- Private vulnerability reporting, scope and response targets: [`SECURITY.md`](SECURITY.md).
+- Private vulnerability reporting, scope and response targets: [`.github/SECURITY.md`](.github/SECURITY.md).
 - Threat model, including what Cloudflare can see: [`docs/THREAT-MODEL.md`](docs/THREAT-MODEL.md).
 - The edge uses constant-time comparisons, SSRF/private-range guards, a DoH subrequest budget, input validation and size limits; the panel ships a strict CSP, `HttpOnly`/`Secure`/`SameSite=Strict` sessions, rate-limited login, CSRF header + origin check, and no third-party requests.
 - Secret scanning, push protection, Dependabot, CodeQL, dependency review and OpenSSF Scorecard are enabled or configured in `.github/`.
