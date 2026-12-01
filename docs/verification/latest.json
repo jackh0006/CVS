@@ -1,24 +1,24 @@
 {
-  "generatedAt": "2026-12-01T14:47:28.772Z",
+  "generatedAt": "2026-12-01T15:29:14.332Z",
   "node": "v24.22.2",
   "full": true,
   "results": [
     {
       "name": "unit and golden tests",
       "ok": true,
-      "ms": 3421,
+      "ms": 4276,
       "detail": "106 unit tests passed"
     },
     {
       "name": "syntax, bundle literals, UI gate",
       "ok": true,
-      "ms": 1956,
+      "ms": 2185,
       "detail": "UI check OK: 107 classes, 79 translation keys, no remote assets"
     },
     {
       "name": "installer dry-run",
       "ok": true,
-      "ms": 91,
+      "ms": 170,
       "detail": "Output file:   /home/mhh06/CVS/.cvs-install.json"
     },
     {
@@ -30,13 +30,13 @@
     {
       "name": "edge bundle",
       "ok": true,
-      "ms": 20005,
+      "ms": 93136,
       "detail": "--dry-run: exiting now."
     },
     {
       "name": "local edge end-to-end",
       "ok": true,
-      "ms": 5019,
+      "ms": 6133,
       "detail": "16 end-to-end checks passed"
     }
   ],
