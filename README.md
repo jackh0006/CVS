@@ -519,7 +519,7 @@ State lives in **one KV key** (`panel:state`) plus the compiled **`edge:config`*
 ## Development
 
 ```bash
-npm test                         # 99 unit tests, no dependencies
+npm test                         # 100 unit tests, no dependencies
 npm run check                    # node --check on every JS file
 npx wrangler@4.70.0 dev --config apps/panel/wrangler.test.toml --local
 ```

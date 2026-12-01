@@ -2,6 +2,13 @@
 
 All notable changes are documented here.
 
+## 1.10.1 — 2026-12-01
+
+- Added the **Smart Fragment** config: one Xray profile that races ~20 fragment
+  length/interval values against the same server through the observatory and
+  keeps the fastest with leastPing. Included whenever a fragment profile is on.
+- 100 unit tests.
+
 ## 1.10.0 — 2026-12-01
 
 ### Many configs from one setup (clean-room, from public specs)

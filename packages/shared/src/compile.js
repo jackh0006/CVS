@@ -9,7 +9,7 @@
 import { isIpLiteral } from './cf-ranges.js';
 import { HTTP_PORTS, TLS_PORTS } from './schema.js';
 import { tunnelDnsServers } from './resolvers.js';
-import { xrayFragment } from './fragment.js';
+import { smartFragmentVariants, xrayFragment } from './fragment.js';
 import {
   GEO,
   SANCTION_SUFFIXES,
@@ -638,6 +638,44 @@ export function buildServerlessConfigs(state) {
 }
 
 /**
+ * Smart Fragment: one config that races every fragment value against the same
+ * server. The client's observatory probes each outbound and leastPing keeps the
+ * fastest one, which is how you find the value that survives a given ISP
+ * without editing settings by hand.
+ */
+export function buildSmartFragmentConfig(state, node) {
+  if (!node) return null;
+  const base = JSON.parse(buildXrayConfig([node], withoutChain(state)));
+  const template = base.outbounds[0];
+  if (!template?.streamSettings?.tlsSettings) return null;
+  const variants = smartFragmentVariants();
+  const tags = [];
+  const outbounds = variants.map((variant, index) => {
+    const outbound = JSON.parse(JSON.stringify(template));
+    outbound.tag = `frag-${index}`;
+    outbound.streamSettings.tlsSettings.fragment = {
+      packets: 'tlshello',
+      length: `${variant.length}-${variant.length}`,
+      interval: `${variant.interval}-${variant.interval}`
+    };
+    tags.push(outbound.tag);
+    return outbound;
+  });
+  base.outbounds = [...outbounds, ...base.outbounds.slice(1)];
+  base.remarks = `Smart Fragment · ${tags.length} values`;
+  base.observatory = {
+    subjectSelector: tags,
+    probeURL: 'https://www.gstatic.com/generate_204',
+    probeInterval: `${state.settings.probeIntervalSeconds || 30}s`,
+    enableConcurrency: true
+  };
+  base.routing.balancers = [{ tag: 'best', selector: tags, strategy: { type: 'leastPing' } }];
+  const last = base.routing.rules[base.routing.rules.length - 1];
+  base.routing.rules[base.routing.rules.length - 1] = { type: 'field', inboundTag: last.inboundTag || ['socks-in', 'http-in'], balancerTag: 'best' };
+  return base;
+}
+
+/**
  * One JSON ARRAY of complete Xray configs: every node variant, the same
  * variants through the chain proxy, a Best Ping config, and the direct
  * fragment configs.
@@ -663,6 +701,10 @@ export function buildXrayConfigArray(state, variants = null) {
     const best = JSON.parse(buildXrayConfig(nodes, direct));
     best.remarks = `Best Ping · ${nodes.length} servers`;
     configs.push(best);
+  }
+  if (xrayFragment(state.settings) && nodes.length) {
+    const smart = buildSmartFragmentConfig(state, nodes[0]);
+    if (smart) configs.push(smart);
   }
   if (state.settings.includeServerless !== false) {
     configs.push(...buildServerlessConfigs(state).map((text) => JSON.parse(text)));

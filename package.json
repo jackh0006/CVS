@@ -1,6 +1,6 @@
 {
   "name": "cvs",
-  "version": "1.10.0",
+  "version": "1.10.1",
   "private": true,
   "type": "module",
   "description": "CVS — a private VLESS-over-Cloudflare-Workers relay with a secure control panel and a one-command installer.",

@@ -150,6 +150,21 @@ test('fragment profiles map to valid Xray settings and are validated', () => {
   assert.deepEqual(config.outbounds[0].streamSettings.tlsSettings.fragment, medium);
 });
 
+test('Smart Fragment races every fragment value in one config', () => {
+  const state = stateWith({ settings: { fragmentProfile: 'medium' } });
+  const configs = buildXrayConfigArray(state);
+  const smart = configs.find((config) => /^Smart Fragment/.test(config.remarks));
+  assert.ok(smart, 'smart fragment config present');
+  const variants = smart.outbounds.filter((outbound) => /^frag-/.test(outbound.tag));
+  assert.equal(variants.length, smartFragmentVariants().length);
+  assert.ok(variants.length >= 20);
+  const lengths = new Set(variants.map((outbound) => outbound.streamSettings.tlsSettings.fragment.length));
+  assert.ok(lengths.size > 3, 'values actually differ');
+  assert.equal(smart.observatory.subjectSelector.length, variants.length);
+  assert.equal(smart.routing.balancers[0].strategy.type, 'leastPing');
+  assert.equal(smart.routing.rules[smart.routing.rules.length - 1].balancerTag, 'best');
+});
+
 test('serverless fragment configs exist and do not touch a Worker', () => {
   const state = stateWith({ settings: { fragmentProfile: 'medium', includeServerless: true } });
   const configs = buildXrayConfigArray(state);
