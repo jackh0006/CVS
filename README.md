@@ -20,14 +20,57 @@ The panel is the **control plane**. The edge Worker is the **data plane**. They 
 
 ---
 
+## Why people use it
+
+- **No VPS.** One Cloudflare account, one command, a working TCP tunnel in minutes.
+- **It fixes the real failure.** Chrome and V2rayNG used to break because UDP DNS was rejected; the edge now answers UDP/53 through DoH and the profiles resolve DNS correctly.
+- **Profiles that import everywhere.** One Xray JSON array with `remarks`, plus sing-box, Clash, base64 and QR — including Best Ping and chain variants.
+- **A small private group, not a service.** Per-user tokens with expiry and one-click rotation; disable a user and their next subscription update stops.
+- **Auditable.** MIT, zero runtime dependencies, no build step, no CDN, no telemetry, no bundled fonts. Every claim has a test or a reproducible command.
+
+### Honest comparison
+
+| | **CVS** | Worker-panel projects | **VPS + Xray/Reality** | Commercial VPN |
+|---|---|---|---|---|
+| Cost | Free plan / ≈$5 mo | Free plan | $3–6 mo | $3–12 mo per seat |
+| Setup | one command | one command | manual | app install |
+| Own the exit IP | ❌ | ❌ | ✅ | ❌ |
+| UDP / QUIC / games | ❌ (DNS/53 only) | ❌ | ✅ | ✅ |
+| DPI resistance | ⚠️ fragment + ECH + cover | ⚠️ similar | ✅ strongest | ⚠️ |
+| Multi-user subscriptions | ✅ | ✅ | panel-dependent | ❌ |
+| License | **MIT** | GPL-3.0 | varies | proprietary |
+| Runtime dependencies | **0** | varies | many | n/a |
+
+Full reasoning, including why a VPS is the better tool for UDP and for hiding
+metadata from Cloudflare: **[docs/WHY-CVS.md](docs/WHY-CVS.md)**.
+
+### Prove it yourself
+
+```bash
+node scripts/verify.mjs          # tests, gates, installer, asset budget
+node scripts/verify.mjs --full   # + Worker bundle + local edge e2e
+```
+
+Results land in [`docs/verification/latest.json`](docs/verification/latest.json);
+the narrative with real output is in [`docs/VERIFICATION.md`](docs/VERIFICATION.md).
+The panel is checked in a real headless browser (`scripts/ui-check.mjs`, 27
+screenshots in [`docs/screens/`](docs/screens/)).
+
+---
+
 ## Quick start
 
 ```bash
-git clone https://github.com/jackh0006/CVS.git
+git clone --depth 1 https://github.com/jackh0006/CVS.git
 cd CVS
 npx wrangler@4.70.0 login
-bash install.sh
+bash install.sh --quick
 ```
+
+`--quick` is non-interactive: it updates an existing install or creates one, and
+never writes the password to disk. Prefer one command? `bash quick-install.sh`
+clones into `./CVS` and runs the same installer. Full walkthrough:
+[`docs/QUICKSTART.md`](docs/QUICKSTART.md).
 
 The installer creates the KV namespace, deploys the edge, panel, DNS Worker and session hub, sets a generated password, and prints your panel link:
 
@@ -630,8 +673,32 @@ CVS is a self-hosted relay that runs on **your own** Cloudflare account. You are
 - The platform limits that shape this design are documented in [Honest limitations](#honest-limitations): 100k requests/day and 10 ms CPU on Free, 50 subrequests per request, six simultaneous connections, TCP only, and no outbound TCP to Cloudflare ranges.
 - Nothing here hides your account from Cloudflare. If that matters to you, a Worker is the wrong tool.
 
+## Security
+
+- Private vulnerability reporting, scope and response targets: [`SECURITY.md`](SECURITY.md).
+- Threat model, including what Cloudflare can see: [`docs/THREAT-MODEL.md`](docs/THREAT-MODEL.md).
+- The edge uses constant-time comparisons, SSRF/private-range guards, a DoH subrequest budget, input validation and size limits; the panel ships a strict CSP, `HttpOnly`/`Secure`/`SameSite=Strict` sessions, rate-limited login, CSRF header + origin check, and no third-party requests.
+- Secret scanning, push protection, Dependabot, CodeQL, dependency review and OpenSSF Scorecard are enabled or configured in `.github/`.
+
+## License and copyright
+
+**MIT.** Copyright © 2026 **jackh0006 and CVS contributors**.
+
+You may use, modify, distribute and sell this software, provided the copyright
+notice and permission notice are included. There is **no warranty**; you run it
+on your own account at your own risk. The full text is in [`LICENSE`](LICENSE).
+
+- Every source file carries an SPDX identifier (`SPDX-License-Identifier: MIT`).
+- The only vendored third-party code is the MIT-licensed QR generator in
+  `apps/panel/public/vendor/qrcode.js`; see [`THIRD_PARTY.md`](THIRD_PARTY.md).
+- Documentation is released under the same MIT terms.
+- The project name, this repository and its release assets are the only things
+  the copyright holders ask you not to misrepresent. Fork it, rename it, ship it —
+  just keep the notice and do not claim the original authors endorse your fork.
+
+If you contribute, you agree your contribution is licensed under MIT. See
+[`CONTRIBUTING.md`](CONTRIBUTING.md).
+
 ## Legal
 
 You are responsible for complying with Cloudflare's terms and your local law. This project is for private, low-volume use. Do not use it for spam, attacks, fraud, or resale. Cloudflare can suspend the account; keep a separate account and a rollback plan.
-
-MIT licensed. See `LICENSE`. The panel vendors the MIT-licensed `qrcode-generator`; see `THIRD_PARTY.md`.

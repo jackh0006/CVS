@@ -1,0 +1,45 @@
+{
+  "generatedAt": "2026-12-01T14:47:28.772Z",
+  "node": "v24.22.2",
+  "full": true,
+  "results": [
+    {
+      "name": "unit and golden tests",
+      "ok": true,
+      "ms": 3421,
+      "detail": "106 unit tests passed"
+    },
+    {
+      "name": "syntax, bundle literals, UI gate",
+      "ok": true,
+      "ms": 1956,
+      "detail": "UI check OK: 107 classes, 79 translation keys, no remote assets"
+    },
+    {
+      "name": "installer dry-run",
+      "ok": true,
+      "ms": 91,
+      "detail": "Output file:   /home/mhh06/CVS/.cvs-install.json"
+    },
+    {
+      "name": "panel asset budget",
+      "ok": true,
+      "ms": 0,
+      "detail": "55.5 KiB gzip of 350 KiB (9 files, 227 KiB raw)"
+    },
+    {
+      "name": "edge bundle",
+      "ok": true,
+      "ms": 20005,
+      "detail": "--dry-run: exiting now."
+    },
+    {
+      "name": "local edge end-to-end",
+      "ok": true,
+      "ms": 5019,
+      "detail": "16 end-to-end checks passed"
+    }
+  ],
+  "failed": 0,
+  "skipped": 0
+}
