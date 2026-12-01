@@ -32,21 +32,36 @@ jobs:
           echo "3b08ec0a8681806c3e744ec9210742a502c7d66f06f25523b70f7128738235d3  scorecard.tgz" | sha256sum -c -
           tar xzf scorecard.tgz scorecard
 
+      # The standalone binary has no SARIF output, so the JSON result is
+      # summarised in the job page and kept as an artifact.
       - name: Run analysis
         env:
           GITHUB_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: ./scorecard --repo=github.com/${{ github.repository }} --format sarif --output results.sarif
+        run: ./scorecard --repo=github.com/${{ github.repository }} --format json --output results.json
 
-      - name: Upload to code scanning
+      - name: Summarise
         if: always()
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
-        with:
-          sarif_file: results.sarif
+        run: |
+          node - <<'JS' >> "$GITHUB_STEP_SUMMARY"
+          const fs = require('fs');
+          if (!fs.existsSync('results.json')) { console.log('No result produced.'); process.exit(0); }
+          const data = JSON.parse(fs.readFileSync('results.json', 'utf8'));
+          console.log('## OpenSSF Scorecard');
+          console.log('');
+          console.log(`Overall score: **${data.score ?? 'n/a'} / 10**`);
+          console.log('');
+          console.log('| Score | Check | Reason |');
+          console.log('|---|---|---|');
+          for (const check of (data.checks || []).sort((a, b) => (b.score ?? 0) - (a.score ?? 0))) {
+            console.log(`| ${check.score ?? '?'} | ${check.name} | ${(check.reason || '').replace(/\|/g, '/')} |`);
+          }
+          JS
 
       - name: Keep the raw result
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: scorecard-results
-          path: results.sarif
-          retention-days: 5
+          path: results.json
+          retention-days: 30
+          if-no-files-found: warn
