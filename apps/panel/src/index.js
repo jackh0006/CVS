@@ -21,7 +21,20 @@ import {
   toBase64Url,
   verifySession
 } from './auth.js';
-const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  // Inline style attributes are used for dynamic values (progress width);
+  // style-src does not govern CSSOM writes, but the attribute form needs this.
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:",
+  "connect-src 'self'",
+  "font-src 'self'",
+  "object-src 'none'",
+  "frame-ancestors 'none'",
+  "base-uri 'none'",
+  "form-action 'self'"
+].join('; ');
 
 const COOKIE = 'studio_sess';
 const BASE_HEADERS = {
@@ -167,18 +180,21 @@ function text(body, status = 200, type = 'text/plain; charset=utf-8') {
   });
 }
 
-async function serveAsset(env, request, path, type, withCsp = false) {
+async function serveAsset(env, request, path, type, withCsp = false, cacheControl = 'no-store') {
   if (!env.ASSETS) return text('Assets binding is missing. Redeploy the panel with the [assets] section.', 500);
   const url = new URL(request.url);
   url.pathname = path;
   const assetResponse = await env.ASSETS.fetch(new Request(url.toString(), { method: 'GET', headers: request.headers }));
   const headers = new Headers(assetResponse.headers);
+  const versioned = new URL(request.url).searchParams.has('v');
   headers.set('content-type', type);
-  headers.set('cache-control', 'no-store');
+  headers.set('cache-control', versioned ? 'public, max-age=31536000, immutable' : cacheControl);
   headers.set('x-content-type-options', 'nosniff');
   headers.set('x-frame-options', 'DENY');
   headers.set('referrer-policy', 'no-referrer');
   headers.set('x-robots-tag', 'noindex, nofollow');
+  headers.set('cross-origin-opener-policy', 'same-origin');
+  headers.set('permissions-policy', 'geo=(), microphone=(), camera=(), interest-cohort=()');
   if (withCsp) headers.set('content-security-policy', CSP);
   return new Response(assetResponse.body, { status: assetResponse.status, headers });
 }
@@ -374,7 +390,8 @@ async function handleApi(request, env, sub, url) {
       const response = await env.SESSION_HUB.fetch('https://hub/list');
       return new Response(response.body, { status: response.status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
     }
-    return json({ error: 'Session hub binding is missing.' }, 503);
+    // No hub (local dev or a partial deploy): an empty list, not an error page.
+    return json({ sessions: [], available: false });
   }
 
   if (sub === 'users/rotate' && method === 'POST') {
@@ -406,7 +423,9 @@ async function handleApi(request, env, sub, url) {
   }
 
   if (sub === 'usage' && method === 'GET') {
-    if (!env.SESSION_HUB) return json({ error: 'Session hub binding is missing.' }, 503);
+    if (!env.SESSION_HUB) {
+      return json({ available: false, up: 0, down: 0, total: 0, updatedAt: '', limitBytes: 0, remainingBytes: null, limited: false });
+    }
     const response = await env.SESSION_HUB.fetch('https://hub/usage');
     const usage = await response.json();
     if (!response.ok) return json(usage, response.status);
@@ -658,6 +677,22 @@ export default {
     }
     if (rest === '/escape.js') {
       return serveAsset(env, request, '/escape.js', 'text/javascript; charset=utf-8');
+    }
+    if (rest === '/i18n.js') {
+      return serveAsset(env, request, '/i18n.js', 'text/javascript; charset=utf-8');
+    }
+    if (rest === '/theme.js') {
+      // Must be cacheable but small; it is requested on every navigation.
+      return serveAsset(env, request, '/theme.js', 'text/javascript; charset=utf-8', false, 'public, max-age=300');
+    }
+    if (rest === '/i18n/fa.json' || rest === '/i18n/en.json') {
+      return serveAsset(env, request, rest, 'application/json; charset=utf-8', false, 'public, max-age=3600');
+    }
+    if (rest === '/ui' && env.UI_GUIDE === '1') {
+      return serveAsset(env, request, '/ui.html', 'text/html; charset=utf-8', true);
+    }
+    if (rest === '/ui.js' && env.UI_GUIDE === '1') {
+      return serveAsset(env, request, '/ui.js', 'text/javascript; charset=utf-8');
     }
     if (rest === '/vendor/qrcode.js') {
       return serveAsset(env, request, '/vendor/qrcode.js', 'text/javascript; charset=utf-8');

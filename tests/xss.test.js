@@ -39,7 +39,9 @@ test('every dynamic attribute in app.js is escaped or numeric', () => {
       const expression = match[1].trim();
       if (expression.includes('esc(')) continue;
       if (numeric.test(expression)) continue;
-      if (/^[a-zA-Z0-9_$]+$/.test(expression) && ['id', 'view', 'count', 'percent', 'size', 'kind', 'prefix', 'target'].includes(expression)) continue;
+      if (/^[a-zA-Z0-9_$]+$/.test(expression) && ['id', 'view', 'count', 'percent', 'size', 'kind', 'prefix', 'target', 'index'].includes(expression)) continue;
+      if (/^[a-zA-Z0-9_$.]+\s*===\s*[0-9]+$/.test(expression)) continue;
+      if (/^[a-zA-Z0-9_$.]+\s*\?\s*'true'\s*:\s*'false'$/.test(expression)) continue;
       problems.push(`${index + 1}: ${expression}`);
     }
   });

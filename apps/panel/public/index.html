@@ -2,19 +2,22 @@
 <html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="robots" content="noindex, nofollow">
   <meta name="color-scheme" content="dark light">
-  <title>CVS Control</title>
+  <meta name="theme-color" content="#0b0d11">
+  <title>Control panel</title>
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./styles.css?v=1.11.0">
+  <script src="./theme.js"></script>
 </head>
 <body>
-  <div id="app" class="boot">
+  <a class="skip-link" href="#app">Skip to content</a>
+  <div id="app" class="boot" role="main">
     <div class="boot-mark" aria-hidden="true"><span class="boot-letter">C</span></div>
     <div class="boot-text">Loading…</div>
   </div>
-  <script src="./vendor/qrcode.js"></script>
-  <script src="./app.js" type="module"></script>
+  <script src="./vendor/qrcode.js" defer></script>
+  <script src="./app.js?v=1.11.0" type="module"></script>
 </body>
 </html>

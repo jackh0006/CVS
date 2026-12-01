@@ -1,8 +1,37 @@
 import { escapeHtml as esc } from './escape.js';
+import { df, direction, language, languages, nf, setLanguage, t } from './i18n.js';
 
+const VERSION = '1.11.0';
 const BASE = location.pathname.replace(/\/index\.html$/, '').replace(/\/+$/, '');
 const root = document.getElementById('app');
-const app = { S: null, META: null, view: 'dashboard', edit: null, dirty: false, linkNodeId: null, linkArtifacts: null, linkWarnings: [], sessions: [], sessionTimer: null, usage: null, usageTimer: null };
+const app = {
+  S: null, META: null, view: 'dashboard', edit: null, dirty: false,
+  linkNodeId: null, linkArtifacts: null, linkWarnings: [],
+  sessions: [], sessionTimer: null, usage: null, usageTimer: null,
+  online: true, palette: false, menuOpen: false
+};
+
+const UI_KEY = 'cvs-ui';
+function loadUi() {
+  try { return JSON.parse(localStorage.getItem(UI_KEY) || '{}') || {}; } catch { return {}; }
+}
+function saveUi(patch) {
+  const next = { ...loadUi(), ...patch };
+  try { localStorage.setItem(UI_KEY, JSON.stringify(next)); } catch {}
+  if (patch.theme) document.documentElement.dataset.theme = patch.theme;
+  if (patch.effects) document.documentElement.dataset.effects = patch.effects;
+  if (patch.lang) {
+    document.documentElement.lang = patch.lang;
+    document.documentElement.dir = direction(patch.lang);
+  }
+  return next;
+}
+function themeName() {
+  return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+}
+function effectsName() {
+  return document.documentElement.dataset.effects || 'full';
+}
 
 const ICONS = {
   grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
@@ -52,6 +81,8 @@ function toast(message, kind = 'ok') {
     wrap = document.createElement('div');
     wrap.id = 'toasts';
     wrap.className = 'toasts';
+    wrap.setAttribute('role', 'status');
+    wrap.setAttribute('aria-live', 'polite');
     document.body.appendChild(wrap);
   }
   const el = document.createElement('div');
@@ -63,9 +94,7 @@ function toast(message, kind = 'ok') {
 
 function fmt(iso) {
   if (!iso) return '—';
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  return df(iso);
 }
 
 /**
@@ -203,79 +232,159 @@ function qrSvg(text) {
 }
 
 function pageTitle() {
-  if (app.view === 'node') return app.edit && app.edit.name ? app.edit.name : 'New server';
+  if (app.view === 'node') return app.edit && app.edit.name ? app.edit.name : t('nodes.new');
   if (app.view === 'link') {
     const node = app.S.nodes.find((n) => n.id === app.linkNodeId);
-    return node ? `Link — ${node.name}` : 'Your V2rayNG link';
+    return node ? `${t('link.title')} — ${node.name}` : t('link.title');
   }
-  if (app.view === 'user') return app.edit && app.edit.name ? app.edit.name : 'New user';
+  if (app.view === 'user') return app.edit && app.edit.name ? app.edit.name : t('users.new');
   return ({
-    dashboard: 'Home',
-    nodes: 'Servers',
-    users: 'Users & subscriptions',
-    addresses: 'IPs & proxies',
-    settings: 'Setup',
-    sessions: 'Live sessions',
-    audit: 'History',
-    faq: 'FAQ & troubleshooting'
-  })[app.view] || 'Overview';
+    dashboard: t('nav.home'),
+    nodes: t('nav.servers'),
+    users: t('nav.users'),
+    addresses: t('nav.network'),
+    settings: t('nav.setup'),
+    sessions: t('nav.sessions'),
+    audit: t('nav.history'),
+    faq: t('nav.faq')
+  })[app.view] || t('app.title');
 }
 
-function navItem(view, label, iconName, count) {
+function navItem(view, labelKey, iconName, count, mobile = false) {
   const active = app.view === view
     || (view === 'nodes' && (app.view === 'node' || app.view === 'link'))
     || (view === 'users' && app.view === 'user');
-  return `<button type="button" class="nav-item${active ? ' active' : ''}" data-nav="${view}">
-    ${icon(iconName)}<span>${esc(label)}</span>${count != null ? `<span class="count">${count}</span>` : ''}
+  const label = t(labelKey);
+  return `<button type="button" class="${mobile ? 'tab' : 'nav-item'}${active ? ' active' : ''}" data-nav="${view}"${active ? ' aria-current="page"' : ''} title="${esc(label)}">
+    ${icon(iconName, mobile ? 20 : 17)}<span>${esc(label)}</span>${count != null ? `<span class="count">${nf(count)}</span>` : ''}
   </button>`;
+}
+
+function paletteCommands() {
+  return [
+    { label: t('nav.home'), view: 'dashboard' },
+    { label: t('nav.servers'), view: 'nodes' },
+    { label: t('nav.users'), view: 'users' },
+    { label: t('nav.network'), view: 'addresses' },
+    { label: t('nav.setup'), view: 'settings' },
+    { label: t('nav.sessions'), view: 'sessions' },
+    { label: t('nav.history'), view: 'audit' },
+    { label: t('nav.faq'), view: 'faq' },
+    { label: t('dash.create'), action: 'quick-create' },
+    { label: t('common.publish'), action: 'publish' },
+    { label: t('common.refresh'), action: 'reload' },
+    { label: t('common.language'), action: 'lang' },
+    { label: t('common.theme'), action: 'theme' }
+  ];
+}
+
+function paletteItems(query) {
+  const needle = String(query || '').toLowerCase();
+  app.paletteCommands = paletteCommands().filter((command) => command.label.toLowerCase().includes(needle));
+  if (!app.paletteCommands.length) return `<div class="empty">${esc(t('palette.empty'))}</div>`;
+  return app.paletteCommands.map((command, index) => `
+    <button type="button" class="palette-item" role="option" data-palette="${index}" aria-selected="${index === 0}">
+      ${esc(command.label)}<span class="hint">${command.view ? 'page' : 'action'}</span>
+    </button>`).join('');
+}
+
+function paletteMarkup() {
+  return `<div class="scrim" data-action="palette-close">
+    <div class="sheet palette" role="dialog" aria-modal="true" aria-label="${esc(t('common.search'))}">
+      <input id="palette-input" type="text" autocomplete="off" spellcheck="false"
+        placeholder="${esc(t('palette.placeholder'))}" aria-label="${esc(t('palette.placeholder'))}" aria-controls="palette-list">
+      <div class="palette-list" id="palette-list" role="listbox">${paletteItems('')}</div>
+      <div class="help">${esc(t('palette.hint'))} · Esc</div>
+    </div>
+  </div>`;
+}
+
+function afterRender() {
+  const content = document.getElementById('content');
+  if (content) content.scrollTop = 0;
+  const input = document.getElementById('palette-input');
+  if (input) {
+    input.focus();
+    input.select();
+  }
+}
+
+function runPaletteCommand(command) {
+  app.palette = false;
+  if (!command) return render();
+  if (command.view) {
+    app.view = command.view;
+    app.edit = null;
+    return render();
+  }
+  render();
+  handleAction(command.action, document.body).catch((error) => toast(error.message, 'err'));
 }
 
 function render() {
   const S = app.S;
   if (!S) return renderLogin();
-  document.title = `${S.settings.panelTitle || 'CVS'} · Control`;
+  // Neutral browser title: no project or panel name.
+  document.title = t('app.title');
   const published = S.lastPublishedAt;
   const unpublished = app.dirty || (published && (app.META.publishedRev || 0) < S.rev);
   const dirtyBadge = unpublished
-    ? badge('Unpublished changes', 'warn')
+    ? badge(t('dash.notPublished'), 'warn')
     : published
-      ? badge('Published', 'ok')
-      : badge('Not published', 'off');
+      ? badge(t('dash.published'), 'ok')
+      : badge(t('dash.notPublished'), 'off');
+  const lang = language();
 
   root.className = 'app';
   root.innerHTML = `
-    <aside class="sidebar">
+    <aside class="sidebar${app.menuOpen ? ' open' : ''}" id="sidebar" aria-label="Main">
       <div class="brand">
         <div class="brand-mark" aria-hidden="true"><span class="brand-letter">C</span></div>
-        <div><div class="brand-name">${esc(S.settings.panelTitle || 'CVS')}</div><div class="brand-sub">Private network control</div></div>
+        <div><div class="brand-name">${esc(S.settings.panelTitle || 'Control')}</div><div class="brand-sub">${esc(t('login.subtitle'))}</div></div>
       </div>
-      <nav class="nav">
-        ${navItem('dashboard', 'Home', 'grid')}
-        ${navItem('nodes', 'Servers', 'server', S.nodes.length)}
-        ${navItem('users', 'Users', 'users', S.users.length)}
-        ${navItem('addresses', 'IPs & proxies', 'globe', S.domains.length + S.ipPools.length + S.upstreams.length)}
-        ${navItem('settings', 'Setup', 'sliders')}
-        ${navItem('sessions', 'Sessions', 'eye')}
-        ${navItem('audit', 'History', 'list')}
-        ${navItem('faq', 'FAQ', 'shield')}
+      <nav class="nav" aria-label="Primary">
+        ${navItem('dashboard', 'nav.home', 'grid')}
+        ${navItem('nodes', 'nav.servers', 'server', S.nodes.length)}
+        ${navItem('users', 'nav.users', 'users', S.users.length)}
+        ${navItem('addresses', 'nav.network', 'globe', S.domains.length + S.ipPools.length + S.upstreams.length)}
+        ${navItem('settings', 'nav.setup', 'sliders')}
+        ${navItem('sessions', 'nav.sessions', 'eye')}
+        ${navItem('audit', 'nav.history', 'list')}
+        ${navItem('faq', 'nav.faq', 'shield')}
       </nav>
       <div class="sidebar-foot">
-        <span class="dot"></span>${unpublished ? 'Changes not published' : published ? `Published ${esc(fmt(published))}` : 'Not published yet'}
+        <span class="dot"></span>${unpublished ? esc(t('dash.notPublished')) : published ? `${esc(t('dash.published'))} · ${esc(df(published))}` : esc(t('dash.notPublished'))}
+        <span class="spacer"></span><span class="mono">v${esc(VERSION)}</span>
       </div>
     </aside>
+    ${app.menuOpen ? '<div class="sidebar-scrim" data-action="menu-close"></div>' : ''}
     <div class="main">
       <header class="topbar">
+        <button type="button" class="btn ghost icon" data-action="menu" aria-label="Menu" aria-expanded="${app.menuOpen ? 'true' : 'false'}">${icon('list', 18)}</button>
         <h1>${esc(pageTitle())}</h1>
         <span class="spacer"></span>
-        <span class="topbar-status"><i></i> Protected workspace</span>
+        <button type="button" class="btn ghost icon" data-action="palette" title="${esc(t('common.search'))} (Ctrl+K)" aria-label="${esc(t('common.search'))}">${icon('eye', 17)}</button>
+        <button type="button" class="btn ghost icon" data-action="lang" title="${esc(t('common.language'))}" aria-label="${esc(t('common.language'))}"><span class="mono" style="font-size:11px">${lang === 'fa' ? 'EN' : 'FA'}</span></button>
+        <button type="button" class="btn ghost icon" data-action="theme" title="${esc(t('common.theme'))}" aria-label="${esc(t('common.theme'))}">${icon(themeName() === 'light' ? 'eye' : 'zap', 17)}</button>
         ${dirtyBadge}
-        <button type="button" class="btn ghost icon" data-action="theme" title="Toggle colour theme">${icon('sliders')}</button>
-        <button type="button" class="btn primary" data-action="publish">${icon('zap', 15)} Publish</button>
-        <button type="button" class="btn ghost icon" data-action="logout" title="Sign out">${icon('logout')}</button>
+        <button type="button" class="btn primary" data-action="publish">${icon('zap', 15)} ${esc(t('common.publish'))}</button>
+        <button type="button" class="btn ghost icon" data-action="logout" title="${esc(t('common.close'))}" aria-label="Sign out">${icon('logout')}</button>
       </header>
-      <div class="content">${page()}</div>
+      <main class="content" id="content" tabindex="-1">
+        ${app.online ? '' : `<div class="notice warn" role="alert">${esc(t('toast.offline'))}</div>`}
+        ${page()}
+      </main>
     </div>
-    <div id="toasts" class="toasts"></div>`;
+    <nav class="tabbar" aria-label="Primary mobile">
+      ${navItem('dashboard', 'nav.home', 'grid', null, true)}
+      ${navItem('nodes', 'nav.servers', 'server', null, true)}
+      ${navItem('users', 'nav.users', 'users', null, true)}
+      ${navItem('addresses', 'nav.network', 'globe', null, true)}
+      ${navItem('settings', 'nav.setup', 'sliders', null, true)}
+    </nav>
+    <div id="toasts" class="toasts" role="status" aria-live="polite" aria-atomic="false"></div>
+    ${app.palette ? paletteMarkup() : ''}`;
+  afterRender();
 }
 
 function page() {
@@ -320,6 +429,19 @@ function renderDashboard() {
         ? `<button type="button" class="btn primary" data-action="quick-create">${icon('zap', 16)} Create my server</button>`
         : `<button type="button" class="btn primary" data-nav="settings">${icon('sliders', 16)} Set up edge host</button>`}</div>
     </div>
+
+    <section class="panel">
+      <div class="panel-head"><h2>${esc(t('dash.health'))}</h2><span class="spacer"></span>${S.lastPublishedAt ? badge(t('dash.published'), 'ok') : badge(t('dash.notPublished'), 'warn')}</div>
+      <div class="kv"><span class="k">Edge</span><span class="v mono">${esc(S.settings.edgeHost || '—')}</span></div>
+      <div class="kv"><span class="k">Routes</span><span class="v">${nf(app.META.routeCount || 0)} · ${nf(app.META.subCount || 0)} subscriptions</span></div>
+      <div class="kv"><span class="k">DoH budget</span><span class="v">${Number(S.settings.dohSubrequestBudget) === 0 ? 'no guard (Paid)' : `${nf(S.settings.dohSubrequestBudget ?? 40)} per connection`}</span></div>
+      <div class="kv"><span class="k">Daily relay cap</span><span class="v">${Number(S.settings.dailyLimitGiB) > 0 ? `${nf(S.settings.dailyLimitGiB, { maximumFractionDigits: 2 })} GiB` : esc(t('dash.unlimited'))}</span></div>
+      <div class="btn-row" style="margin-top:12px">
+        <button type="button" class="btn small primary" data-action="quick-create">${icon('zap', 14)} ${esc(t('dash.create'))}</button>
+        <button type="button" class="btn small" data-nav="nodes">${icon('link', 14)} ${esc(t('link.copyLink'))}</button>
+        <button type="button" class="btn small" data-action="publish">${icon('zap', 14)} ${esc(t('dash.publishNow'))}</button>
+      </div>
+    </section>
 
     <section class="panel">
       <div class="panel-head"><h2>DNS over HTTPS</h2></div>
@@ -1045,6 +1167,31 @@ function renderSettings() {
     </div>
 
     <div class="panel">
+      <div class="panel-head"><h2>Appearance</h2><span class="spacer"></span><span class="faint">Saved in this browser</span></div>
+      <div class="form-grid three">
+        <label class="field"><span>${esc(t('common.theme'))}</span>
+          <select id="ui-theme">
+            ${option('dark', 'Dark', themeName())}
+            ${option('light', 'Light', themeName())}
+          </select>
+        </label>
+        <label class="field"><span>${esc(t('common.language'))}</span>
+          <select id="ui-lang">
+            ${languages().map((item) => option(item.code, item.label, language())).join('')}
+          </select>
+        </label>
+        <label class="field"><span>${esc(t('common.effects'))}</span>
+          <select id="ui-effects">
+            ${option('full', t('common.effects.full'), effectsName())}
+            ${option('balanced', t('common.effects.balanced'), effectsName())}
+            ${option('light', t('common.effects.light'), effectsName())}
+          </select>
+        </label>
+      </div>
+      <div class="notice" style="margin-top:12px">Effects: <b>Light</b> disables motion, blur and shadows for old phones. The default is picked from device memory and Save-Data.</div>
+    </div>
+
+    <div class="panel">
       <div class="panel-head"><h2>Session</h2></div>
       <div class="kv"><span class="k">Session</span><span class="v">HMAC-signed, HttpOnly, Secure, SameSite=Strict, 12 hours.</span></div>
       <div class="kv"><span class="k">Logging</span><span class="v">The edge does not log destinations, UUIDs, or paths. The panel stores an audit log of configuration changes only.</span></div>
@@ -1119,18 +1266,23 @@ function renderFaq() {
 }
 
 function renderLogin(error = '') {
-  document.title = 'CVS Control';
+  document.title = t('app.title');
   root.className = '';
   root.innerHTML = `
     <div class="login-wrap">
-      <main class="login-card">
-        <div class="login-mark"><span class="login-letter">C</span></div>
-        <h1>CVS Control</h1>
-        <p>Private network workspace. Sign in to continue.</p>
-        <form data-form="login">
-          <label class="field"><span>Password</span><input type="password" name="password" autocomplete="current-password" required autofocus></label>
-          <div class="form-actions"><button class="btn primary" type="submit" style="width:100%">Sign in</button></div>
-          <div class="login-error">${esc(error)}</div>
+      <main class="login-card" aria-labelledby="login-title">
+        <div class="login-mark" aria-hidden="true"><span class="login-letter">C</span></div>
+        <h1 id="login-title">${esc(t('login.title'))}</h1>
+        <p>${esc(t('login.subtitle'))}</p>
+        <form data-form="login" novalidate>
+          <label class="field"><span>${esc(t('login.password'))}</span>
+            <div class="password-wrap">
+              <input type="password" name="password" id="login-password" autocomplete="current-password" required autofocus aria-describedby="login-error">
+              <button type="button" class="reveal" data-action="toggle-password" aria-label="${esc(t('login.show'))}">${icon('eye', 18)}</button>
+            </div>
+          </label>
+          <button class="btn primary w-full" type="submit">${esc(t('login.signin'))}</button>
+          <div class="login-error" id="login-error" role="alert">${esc(error)}</div>
         </form>
       </main>
     </div>`;
@@ -1623,6 +1775,25 @@ async function previewNode(form) {
 }
 
 async function handleAction(action, el) {
+  if (action === 'menu') { app.menuOpen = !app.menuOpen; render(); return; }
+  if (action === 'menu-close') { app.menuOpen = false; render(); return; }
+  if (action === 'palette') { app.palette = true; render(); return; }
+  if (action === 'palette-close') { app.palette = false; render(); return; }
+  if (action === 'lang') {
+    const next = language() === 'fa' ? 'en' : 'fa';
+    saveUi({ lang: next });
+    await setLanguage(next);
+    render();
+    return;
+  }
+  if (action === 'toggle-password') {
+    const input = document.getElementById('login-password');
+    if (!input) return;
+    input.type = input.type === 'password' ? 'text' : 'password';
+    el.setAttribute('aria-label', input.type === 'password' ? t('login.show') : t('login.hide'));
+    return;
+  }
+  if (action === 'reload') { await reload(); return; }
   if (action === 'logout') {
     try { await api('/logout', { method: 'POST' }); } catch {}
     app.S = null;
@@ -1630,8 +1801,8 @@ async function handleAction(action, el) {
     return;
   }
   if (action === 'theme') {
-    const html = document.documentElement;
-    html.dataset.theme = html.dataset.theme === 'dark' ? 'light' : 'dark';
+    saveUi({ theme: themeName() === 'light' ? 'dark' : 'light' });
+    if (app.S) render();
     return;
   }
   if (action === 'publish') return publish();
@@ -1894,12 +2065,19 @@ function syncCamouflage(force = false) {
 }
 
 root.addEventListener('click', async (event) => {
+  const paletteButton = event.target.closest('[data-palette]');
+  if (paletteButton) {
+    const command = (app.paletteCommands || [])[Number(paletteButton.dataset.palette)];
+    runPaletteCommand(command);
+    return;
+  }
   const nav = event.target.closest('[data-nav]');
   if (nav) {
     if (app.sessionTimer) { clearInterval(app.sessionTimer); app.sessionTimer = null; }
     if (app.usageTimer) { clearInterval(app.usageTimer); app.usageTimer = null; }
     app.view = nav.dataset.nav;
     app.edit = null;
+    app.menuOpen = false;
     render();
     if (app.view === 'sessions') {
       refreshSessions().catch((error) => toast(error.message, 'err'));
@@ -1913,6 +2091,7 @@ root.addEventListener('click', async (event) => {
   }
   const el = event.target.closest('[data-action]');
   if (!el) return;
+  if (el.dataset.action === 'palette-close' && event.target.closest('.sheet')) return;
   try {
     await handleAction(el.dataset.action, el);
   } catch (error) {
@@ -1936,8 +2115,51 @@ root.addEventListener('submit', async (event) => {
 });
 
 root.addEventListener('input', (event) => {
+  if (event.target.id === 'palette-input') {
+    const list = document.getElementById('palette-list');
+    if (list) list.innerHTML = paletteItems(event.target.value);
+    return;
+  }
   if (event.target.closest('form[data-form="login"]')) return;
   markDirty();
+});
+
+document.addEventListener('keydown', (event) => {
+  const openPalette = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k';
+  if (openPalette) {
+    event.preventDefault();
+    if (!app.S) return;
+    app.palette = true;
+    render();
+    return;
+  }
+  if (event.key === 'Escape' && (app.palette || app.menuOpen)) {
+    app.palette = false;
+    app.menuOpen = false;
+    if (app.S) render();
+    return;
+  }
+  const input = document.getElementById('palette-input');
+  if (input && event.target === input && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+    event.preventDefault();
+    const items = [...document.querySelectorAll('[data-palette]')];
+    if (!items.length) return;
+    const current = items.findIndex((item) => item.getAttribute('aria-selected') === 'true');
+    const next = event.key === 'ArrowDown'
+      ? (current + 1) % items.length
+      : (current - 1 + items.length) % items.length;
+    items.forEach((item, index) => item.setAttribute('aria-selected', String(index === next)));
+    items[next].scrollIntoView({ block: 'nearest' });
+    return;
+  }
+  if (input && event.target === input && event.key === 'Enter') {
+    event.preventDefault();
+    const selected = document.querySelector('[data-palette][aria-selected="true"]') || document.querySelector('[data-palette]');
+    if (selected) {
+      const command = (app.paletteCommands || [])[Number(selected.dataset.palette)];
+      runPaletteCommand(command);
+    }
+  }
 });
 
 root.addEventListener('change', (event) => {
@@ -1951,6 +2173,21 @@ root.addEventListener('change', (event) => {
   if (event.target.id === 'address-mode') syncCamouflage(true);
   if (event.target.id === 'address-value') syncCamouflage(false);
 
+  if (event.target.id === 'ui-theme') {
+    saveUi({ theme: event.target.value });
+    render();
+    return;
+  }
+  if (event.target.id === 'ui-effects') {
+    saveUi({ effects: event.target.value });
+    render();
+    return;
+  }
+  if (event.target.id === 'ui-lang') {
+    saveUi({ lang: event.target.value });
+    setLanguage(event.target.value).then(() => render()).catch(() => {});
+    return;
+  }
   if (event.target.id === 'restore-file') {
     const file = event.target.files?.[0];
     if (!file) return;
@@ -1976,6 +2213,20 @@ root.addEventListener('change', (event) => {
 });
 
 async function boot() {
+  const ui = loadUi();
+  await setLanguage(ui.lang === 'fa' ? 'fa' : 'en');
+  if (ui.theme) document.documentElement.dataset.theme = ui.theme;
+  if (ui.effects) document.documentElement.dataset.effects = ui.effects;
+  window.addEventListener('offline', () => {
+    app.online = false;
+    if (app.S) render();
+  });
+  window.addEventListener('online', () => {
+    app.online = true;
+    if (app.S) render();
+    refreshSessions().catch(() => {});
+    refreshUsage().catch(() => {});
+  });
   try {
     const session = await api('/session');
     if (!session.authenticated) return renderLogin();

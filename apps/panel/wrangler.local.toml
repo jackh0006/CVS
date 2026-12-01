@@ -13,6 +13,7 @@ binding = "ASSETS"
 run_worker_first = true
 
 [vars]
+UI_GUIDE = "1"
 PANEL_PATH = "/work/dev"
 EDGE_HOST = "edge.localhost.workers.dev"
 PRIVATE_DNS_URL = ""
