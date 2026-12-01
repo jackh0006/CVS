@@ -2,6 +2,51 @@
 
 All notable changes are documented here.
 
+## 1.12.0 — 2026-12-01
+
+### One-command install
+
+- `bash install.sh --quick` is fully non-interactive: it updates an existing
+  installation or creates one, never writes the password to disk, and prints the
+  panel URL once. `quick-install.sh` clones into `./CVS` and runs it.
+- New [`docs/QUICKSTART.md`](docs/QUICKSTART.md) with requirements, output and
+  troubleshooting.
+
+### Repository standards and supply chain
+
+- New `SECURITY.md` (private reporting, scope, SLA, safe harbour, operator
+  hardening), `CODE_OF_CONDUCT.md`, expanded `CONTRIBUTING.md`, issue forms,
+  pull-request template, and `CITATION.cff`.
+- SPDX `MIT` headers on all 51 source files; `LICENSE` names the copyright
+  holder explicitly.
+- OpenSSF **Scorecard** workflow plus the existing CodeQL, dependency review and
+  Dependabot (grouped, with Wrangler pinned deliberately).
+- CI now runs `node scripts/verify.mjs` and uploads the evidence artifact.
+
+### Proof
+
+- New `scripts/verify.mjs` (`--full` for bundles and the edge e2e) writes
+  `docs/verification/latest.json` and prints a pass/fail table.
+- New [`docs/VERIFICATION.md`](docs/VERIFICATION.md) with real output: 106 unit
+  tests, 6/6 verification steps, 16/16 edge checks, 27 browser screenshots,
+  bundle sizes and the asset budget.
+
+### Documentation
+
+- [`docs/WHY-CVS.md`](docs/WHY-CVS.md): what the project does, who needs it, and
+  an honest comparison against Worker-panel projects, a VPS with Reality and
+  commercial VPNs.
+- README gains badges, a "why", the comparison table and the verification path.
+
+### Upgrade
+
+```bash
+git pull --ff-only
+bash install.sh --quick
+```
+
+No data migration.
+
 ## 1.11.0 — 2026-12-01
 
 ### Panel redesign (zero build, zero runtime dependency)
