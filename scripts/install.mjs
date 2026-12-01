@@ -564,13 +564,20 @@ async function captureAuth() {
 
 async function cfApi(path, method = 'GET') {
   if (!apiToken || !accountId) return null;
-  const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}${path}`, {
-    method,
-    headers: { Authorization: `Bearer ${apiToken}` }
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok || data.success === false) return null;
-  return data;
+  try {
+    // A restricted network or a proxy must not abort the install: listing
+    // Workers is an optional convenience, not a requirement.
+    const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}${path}`, {
+      method,
+      headers: { Authorization: `Bearer ${apiToken}` },
+      signal: AbortSignal.timeout(8000)
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data.success === false) return null;
+    return data;
+  } catch {
+    return null;
+  }
 }
 
 async function listWorkers() {
@@ -720,9 +727,14 @@ async function checkPanel(panel) {
       signal: AbortSignal.timeout(10000)
     });
     const data = await response.json().catch(() => ({}));
-    return { state: response.ok && data.ok ? 'healthy' : 'unhealthy', status: response.status };
+    if (response.ok && data.ok) return { state: 'healthy', status: response.status };
+    if (response.status === 404) {
+      // Same propagation window as the edge: the route is not live yet.
+      return { state: 'propagating', kind: 'http-404', status: 404 };
+    }
+    return { state: 'unhealthy', status: response.status };
   } catch {
-    return { state: hasProxyRoute ? 'unknown' : 'unreachable' };
+    return { state: hasProxyRoute ? 'unknown' : 'unreachable', kind: 'network' };
   }
 }
 
@@ -831,7 +843,7 @@ async function syncState(kvId, newHost) {
 }
 
 async function detectExisting(reg) {
-  const workers = await listWorkers();
+  const workers = await listWorkers().catch(() => []);
   const panelNames = [...new Set([
     ...(reg.panels || []).map((p) => p.name),
     ...workers.filter((name) => name.startsWith('cvs-panel-') || name.startsWith('cv-panel-') || name.startsWith('northline-web-'))
