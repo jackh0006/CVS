@@ -213,7 +213,8 @@ test('sing-box and Clash profiles block UDP/QUIC and sniff domains', () => {
   assert.ok(sing.outbounds.some((outbound) => outbound.type === 'block' && outbound.tag === 'block'));
   assert.ok(sing.route.rules.some((rule) => rule.protocol === 'quic' && rule.outbound === 'block'));
   assert.ok(sing.route.rules.some((rule) => rule.network === 'udp' && rule.port === 443));
-  assert.equal(sing.inbounds[0].sniff, true);
+  assert.ok(sing.route.rules.some((rule) => rule.action === 'sniff'), 'sniffing is a route action in sing-box 1.11+');
+  assert.equal('sniff' in sing.inbounds[0], false, 'legacy inbound sniff field is removed in sing-box 1.13');
 
   const clash = buildClashConfig(state.nodes, state);
   assert.match(clash, /sniffer:\n  enable: true/);

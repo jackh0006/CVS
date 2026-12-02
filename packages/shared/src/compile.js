@@ -164,7 +164,10 @@ function singboxOutbound(node, uuid, name, state) {
     },
     transport: {
       type: 'ws',
-      path: pathWithEarlyData(node),
+      // sing-box escapes a query appended to the path, so `?ed=` would reach
+      // the edge as part of the pathname and 404. `max_early_data` below is the
+      // supported way to turn early data on for sing-box.
+      path: node.transport.path || '/',
       headers: { Host: host }
     },
     multiplex: { enabled: false }
@@ -308,6 +311,7 @@ export function buildClashConfig(nodes, state) {
     '  proxy-server-nameserver: ["https://1.1.1.1/dns-query"]',
     `  nameserver: [${yamlString(dns.nameserver)}]`,
     ...(policyEntries.length ? ['  nameserver-policy:', ...policyEntries.map(([key, value]) => `    ${yamlString(key)}: ${yamlString(value)}`)] : []),
+    'geodata-mode: true',
     'mode: rule',
     'log-level: info',
     'proxies:',
@@ -332,10 +336,15 @@ export function clashRuleLines(settings) {
   const customBlock = parseCustomRules(settings.customBlock);
   const customBypass = parseCustomRules(settings.customBypass);
   const customSanction = parseCustomRules(settings.customSanction);
-  const domestic = { iran: 'category-ir', china: 'category-cn', russia: 'category-ru' };
+  // Public geo datasets use "cn" (category-cn does not exist).
+  const domestic = { iran: 'category-ir', china: 'cn', russia: 'category-ru' };
+  const blocked = new Set();
   for (const group of block) {
     const name = GEO[group]?.clash?.[0]?.file;
-    if (name) lines.push(`  - GEOSITE,${name},REJECT`);
+    if (name && !blocked.has(name)) {
+      blocked.add(name);
+      lines.push(`  - GEOSITE,${name},REJECT`);
+    }
   }
   for (const domain of customBlock.domain) lines.push(`  - DOMAIN-SUFFIX,${domain},REJECT`);
   for (const domain of customBlock.full) lines.push(`  - DOMAIN,${domain},REJECT`);
@@ -395,9 +404,7 @@ export function buildSingboxConfig(nodes, state) {
     type: 'mixed',
     tag: 'mixed-in',
     listen,
-    listen_port: 1080,
-    sniff: true,
-    sniff_override_destination: false
+    listen_port: 1080
   };
   const inbounds = [mixed];
   const rules = [];
@@ -405,14 +412,11 @@ export function buildSingboxConfig(nodes, state) {
     inbounds.unshift({
       type: 'tun',
       tag: 'tun-in',
-      inet4_address: '172.19.0.1/30',
-      inet6_address: 'fdfe:dcba:9876::1/126',
+      address: ['172.19.0.1/30', 'fdfe:dcba:9876::1/126'],
       mtu: 9000,
       auto_route: true,
       strict_route: true,
-      stack: 'mixed',
-      sniff: true,
-      sniff_override_destination: false
+      stack: 'mixed'
     });
     rules.push({ protocol: 'dns', action: 'hijack-dns' });
   }
@@ -421,13 +425,18 @@ export function buildSingboxConfig(nodes, state) {
     rules.unshift({ inbound: 'dns-in', action: 'hijack-dns' });
   }
 
-  // Same rule order as Xray: private, block, bypass, sanction, QUIC/UDP.
+  // Same rule order as Xray: sniff, private, block, bypass, sanction, QUIC/UDP.
+  // sing-box 1.11+ moved inbound sniffing to a route action (1.13 removed the
+  // old inbound fields), so every profile needs this first.
+  rules.push({ action: 'sniff' });
   rules.push({ ip_is_private: true, outbound: 'direct' });
   for (const group of selectedGroups(settings).block) {
     for (const entry of GEO[group]?.singbox || []) {
       const set = singboxRuleSetFor(entry);
       if (!dns.ruleSets.some((item) => item.tag === set.tag)) dns.ruleSets.push(set);
-      rules.push({ rule_set: set.tag, outbound: 'block' });
+      if (!rules.some((rule) => rule.rule_set === set.tag && rule.outbound === 'block')) {
+        rules.push({ rule_set: set.tag, outbound: 'block' });
+      }
     }
   }
   for (const domain of parseCustomRules(settings.customBlock).domain) rules.push({ domain_suffix: [domain], outbound: 'block' });
@@ -435,7 +444,9 @@ export function buildSingboxConfig(nodes, state) {
     for (const entry of GEO[group]?.singbox || []) {
       const set = singboxRuleSetFor(entry);
       if (!dns.ruleSets.some((item) => item.tag === set.tag)) dns.ruleSets.push(set);
-      rules.push({ rule_set: set.tag, outbound: 'direct' });
+      if (!rules.some((rule) => rule.rule_set === set.tag && rule.outbound === 'direct')) {
+        rules.push({ rule_set: set.tag, outbound: 'direct' });
+      }
     }
   }
   for (const domain of parseCustomRules(settings.customBypass).domain) rules.push({ domain_suffix: [domain], outbound: 'direct' });

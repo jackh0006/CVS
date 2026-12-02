@@ -243,3 +243,55 @@ test('disabling a node also revokes its route', async () => {
   assert.equal(disabled.routes[path], undefined);
   assert.deepEqual(revokedPaths(before, disabled), [path]);
 });
+
+test('generated profiles only use geo categories shipped by the public datasets', () => {
+  const state = stateWith({
+    settings: {
+      bypassChina: true, bypassIran: true, bypassRussia: true,
+      blockAds: true, blockMalware: true, blockPhishing: true, blockPorn: true, blockCrypto: true,
+      sanctionBypass: true
+    }
+  });
+  const bad = ['geosite:porn', 'geosite:malware', 'geosite:phishing', 'geosite:cryptominers', 'geosite:category-cn'];
+  for (const config of buildXrayConfigArray(state)) {
+    const text = JSON.stringify(config);
+    for (const name of bad) assert.equal(text.includes(name), false, `Xray must not reference ${name}`);
+    if (text.includes('bypassChina')) assert.equal(text.includes('geosite:cn'), true);
+  }
+  const xray = JSON.parse(buildXrayConfig(state.nodes, state));
+  const names = xray.routing.rules.flatMap((rule) => rule.domain || []);
+  assert.ok(names.includes('geosite:cn'), 'China uses the shipped "cn" category');
+  assert.ok(names.includes('geosite:category-porn'), 'adult content uses category-porn');
+  assert.equal(new Set(names).size, names.length, 'domain rules are de-duplicated');
+
+  const sing = JSON.parse(buildSingboxConfig(state.nodes, state));
+  const tags = sing.route.rule_set.map((set) => set.tag);
+  assert.ok(tags.includes('geosite-cn'));
+  assert.ok(tags.includes('geosite-category-porn'));
+  assert.equal(new Set(tags).size, tags.length, 'rule sets are de-duplicated');
+  for (const tag of tags) assert.equal(['geosite-porn', 'geosite-malware', 'geosite-phishing', 'geosite-cryptominers'].includes(tag), false, tag);
+  const blockRules = sing.route.rules.filter((rule) => rule.outbound === 'block' && rule.rule_set);
+  assert.equal(new Set(blockRules.map((rule) => rule.rule_set)).size, blockRules.length, 'no duplicate block rules');
+  for (const inbound of sing.inbounds) {
+    assert.equal('sniff' in inbound, false, 'sing-box 1.13 removed inbound sniff fields');
+    assert.equal('inet4_address' in inbound, false, 'sing-box 1.13 uses address');
+  }
+  assert.ok(sing.route.rules.some((rule) => rule.action === 'sniff'));
+
+  const clash = buildClashConfig(state.nodes, state);
+  assert.match(clash, /GEOSITE,cn,DIRECT/);
+  assert.doesNotMatch(clash, /GEOSITE,category-cn/);
+  assert.doesNotMatch(clash, /GEOSITE,(porn|malware|phishing|cryptominers),/);
+  assert.match(clash, /geodata-mode: true/);
+});
+
+test('sing-box keeps early data on the transport, not in the path', () => {
+  const state = stateWith();
+  state.settings.defaultEarlyData = 2048;
+  state.nodes[0].transport.earlyData = 2048;
+  const sing = JSON.parse(buildSingboxConfig(state.nodes, state));
+  const outbound = sing.outbounds.find((item) => item.type === 'vless');
+  assert.equal(outbound.transport.path, '/api/live');
+  assert.equal(outbound.transport.max_early_data, 2048);
+  assert.equal(outbound.transport.early_data_header_name, 'Sec-WebSocket-Protocol');
+});

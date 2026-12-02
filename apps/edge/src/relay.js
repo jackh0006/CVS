@@ -3,6 +3,8 @@ import { connect } from 'cloudflare:sockets';
 import { formatIPv6, isBlockedDestination, isCfIp, isIpLiteral } from '../../../packages/shared/src/cf-ranges.js';
 import {
   DEFAULT_DOH_URL,
+  DNS_MAX_FRAME,
+  DNS_MIN_PACKET,
   DnsRelay,
   frameDnsPacket
 } from '../../../packages/shared/src/dns-relay.js';

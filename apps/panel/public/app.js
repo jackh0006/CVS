@@ -2,7 +2,7 @@
 import { escapeHtml as esc } from './escape.js';
 import { df, direction, language, languages, nf, setLanguage, t } from './i18n.js';
 
-const VERSION = '1.13.1';
+const VERSION = '1.13.2';
 const BASE = location.pathname.replace(/\/index\.html$/, '').replace(/\/+$/, '');
 const root = document.getElementById('app');
 const app = {
@@ -1069,6 +1069,7 @@ function renderSettings() {
           <label class="check"><input type="checkbox" name="blockCrypto" ${s.blockCrypto ? 'checked' : ''}><span>Block miners</span></label>
           <label class="check"><input type="checkbox" name="blockQuic" ${s.blockQuic ? 'checked' : ''}><span>Block QUIC / UDP</span></label>
         </div>
+        <div class="notice" style="margin-top:12px">Public geo datasets do not publish malware, phishing or miner categories, so those toggles use the community ad/abuse list (<span class="mono">category-ads-all</span>). Adult content uses <span class="mono">category-porn</span>.</div>
         <div class="form-grid three" style="margin-top:12px">
           <label class="check"><input type="checkbox" name="sanctionBypass" ${s.sanctionBypass ? 'checked' : ''}><span>Sanction bypass (AI / dev sites)</span></label>
           <label class="check"><input type="checkbox" name="useLocalDns" ${s.useLocalDns ? 'checked' : ''}><span>Use a local DNS for bypass domains</span></label>

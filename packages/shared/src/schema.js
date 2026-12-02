@@ -726,7 +726,7 @@ export function validateState(input, env = {}) {
       // the script fail to instantiate on the current runtime (every request
       // answered 1101). See docs/RUNBOOK.md. Trojan nodes still compile to
       // client links, but the edge will treat them as VLESS and reject them.
-      warnings.push(`${node.name}: Trojan inbound is disabled on the edge in 1.13.1; use VLESS for a working node.`);
+      warnings.push(`${node.name}: Trojan inbound is disabled on the edge since 1.13.1; use VLESS for a working node.`);
     }
     if (!Number.isInteger(node.transport.earlyData) || node.transport.earlyData < 0 || node.transport.earlyData > 4096) {
       err(errors, where, 'Early data must be an integer between 0 and 4096 bytes.');

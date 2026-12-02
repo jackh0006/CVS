@@ -2,6 +2,45 @@
 
 All notable changes are documented here.
 
+## 1.13.2 — 2026-12-03
+
+### Fixed: UDP/53 (DNS through the tunnel) closed with 1011
+
+`apps/edge/src/relay.js` gained a local `createFrameReader()` in 1.13.1 but its
+import line still only pulled `DEFAULT_DOH_URL`, `DnsRelay` and
+`frameDnsPacket` from `dns-relay.js`. Every UDP/53 frame therefore threw
+`ReferenceError: DNS_MIN_PACKET is not defined`, the relay closed the socket
+with `1011`, and clients that send DNS through the proxy could not resolve any
+hostname. The import now includes `DNS_MIN_PACKET` and `DNS_MAX_FRAME`. The
+local end-to-end suite is back to 16/16 (including the 200-query budget and
+reconnect checks).
+
+### Fixed: generated client profiles referenced geo categories that do not exist
+
+Every default profile enabled “block malware / phishing / miners”, which emitted
+`geosite:malware`, `geosite:phishing` and `geosite:cryptominers`. Neither the
+v2fly/Loyalsoldier `geosite.dat` nor the sing-box/Clash rule-set repositories
+publish those names, so Xray refused to start and sing-box/Mihomo could not
+download the rule sets — **no server in the profile worked**. The China bypass
+also used `category-cn` (the real name is `cn`) and adult filtering used `porn`
+(the real name is `category-porn`).
+
+- Malware/phishing/miner toggles now use the published community ad/abuse list
+  (`category-ads-all`) instead of names that do not exist; the panel says so.
+- China uses `cn`; adult content uses `category-porn`; duplicates are removed.
+- The sing-box profile now targets 1.11+ (verified with 1.13.x): the legacy
+  `sniff`/`inet4_address` inbound fields are gone, `action: sniff` is a route
+  rule, and HTTPS DNS servers have a local bootstrap resolver.
+- sing-box early data no longer appends `?ed=` to the WebSocket path (sing-box
+  escapes it and the edge answered 404). It uses `max_early_data` and the
+  `Sec-WebSocket-Protocol` header.
+- Clash profiles enable `geodata-mode` and use `cn` for China.
+
+Verified with the real clients: Xray 26.3.27 starts the generated profile and
+returns `200` for `example.com`, `204` for `google.com/generate_204`; sing-box
+1.13.11 starts the generated profile, downloads its rule sets and returns the
+same results.
+
 ## 1.13.1 — 2026-12-02
 
 ### Fixed: the edge could not be started at all (`error code: 1101`)

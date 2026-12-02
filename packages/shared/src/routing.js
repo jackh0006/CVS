@@ -29,10 +29,11 @@ export const GEO = {
     ]
   },
   china: {
-    xray: ['geosite:category-cn', 'geoip:cn'],
-    singbox: [{ geosite: 'category-cn' }, { geoip: 'cn' }],
+    // The public geo datasets name this category "cn", not "category-cn".
+    xray: ['geosite:cn', 'geoip:cn'],
+    singbox: [{ geosite: 'cn' }, { geoip: 'cn' }],
     clash: [
-      { name: 'cvs-cn-domains', behavior: 'domain', file: 'category-cn' },
+      { name: 'cvs-cn-domains', behavior: 'domain', file: 'cn' },
       { name: 'cvs-cn-ips', behavior: 'ipcidr', file: 'cn' }
     ]
   },
@@ -50,24 +51,28 @@ export const GEO = {
     clash: [{ name: 'cvs-ads', behavior: 'domain', file: 'category-ads-all' }]
   },
   porn: {
-    xray: ['geosite:porn'],
-    singbox: [{ geosite: 'porn' }],
-    clash: [{ name: 'cvs-porn', behavior: 'domain', file: 'porn' }]
+    xray: ['geosite:category-porn'],
+    singbox: [{ geosite: 'category-porn' }],
+    clash: [{ name: 'cvs-porn', behavior: 'domain', file: 'category-porn' }]
   },
+  // The public geo datasets (v2fly, Loyalsoldier, sing-geosite,
+  // meta-rules-dat) do not publish malware/phishing/miner categories. Using
+  // the same broad ad/abuse list keeps every generated profile loadable
+  // instead of failing on a missing dataset entry.
   malware: {
-    xray: ['geosite:malware'],
-    singbox: [{ geosite: 'malware' }],
-    clash: [{ name: 'cvs-malware', behavior: 'domain', file: 'malware' }]
+    xray: ['geosite:category-ads-all'],
+    singbox: [{ geosite: 'category-ads-all' }],
+    clash: [{ name: 'cvs-ads', behavior: 'domain', file: 'category-ads-all' }]
   },
   phishing: {
-    xray: ['geosite:phishing'],
-    singbox: [{ geosite: 'phishing' }],
-    clash: [{ name: 'cvs-phishing', behavior: 'domain', file: 'phishing' }]
+    xray: ['geosite:category-ads-all'],
+    singbox: [{ geosite: 'category-ads-all' }],
+    clash: [{ name: 'cvs-ads', behavior: 'domain', file: 'category-ads-all' }]
   },
   crypto: {
-    xray: ['geosite:cryptominers'],
-    singbox: [{ geosite: 'cryptominers' }],
-    clash: [{ name: 'cvs-crypto', behavior: 'domain', file: 'cryptominers' }]
+    xray: ['geosite:category-ads-all'],
+    singbox: [{ geosite: 'category-ads-all' }],
+    clash: [{ name: 'cvs-ads', behavior: 'domain', file: 'category-ads-all' }]
   },
   sanction: {
     xray: ['geosite:openai', 'geosite:anthropic', 'geosite:google-gemini', 'geosite:github', 'geosite:gitlab', 'geosite:huggingface'],
@@ -195,15 +200,15 @@ export function xrayRouting(settings, { proxyTag, balancerTag, blockQuic = true 
   rules.push({ type: 'field', port: '53', outboundTag: 'dns-out' });
   rules.push({ type: 'field', ip: ['geoip:private'], outboundTag: 'direct' });
 
-  const blockDomains = [...geoXray(block), ...customBlock.domain, ...customBlock.full.map((d) => `full:${d}`), ...customBlock.keyword.map((d) => `keyword:${d}`), ...customBlock.regexp.map((d) => `regexp:${d}`)];
+  const blockDomains = [...new Set([...geoXray(block), ...customBlock.domain, ...customBlock.full.map((d) => `full:${d}`), ...customBlock.keyword.map((d) => `keyword:${d}`), ...customBlock.regexp.map((d) => `regexp:${d}`)])];
   if (blockDomains.length) rules.push({ type: 'field', domain: blockDomains, outboundTag: 'block' });
   if (customBlock.ip.length) rules.push({ type: 'field', ip: customBlock.ip, outboundTag: 'block' });
 
-  const bypassDomains = [...geoXray(bypass), ...customBypass.domain, ...customBypass.full.map((d) => `full:${d}`), ...customBypass.keyword.map((d) => `keyword:${d}`), ...customBypass.regexp.map((d) => `regexp:${d}`)];
+  const bypassDomains = [...new Set([...geoXray(bypass), ...customBypass.domain, ...customBypass.full.map((d) => `full:${d}`), ...customBypass.keyword.map((d) => `keyword:${d}`), ...customBypass.regexp.map((d) => `regexp:${d}`)])];
   if (bypassDomains.length) rules.push({ type: 'field', domain: bypassDomains, outboundTag: 'direct' });
   if (customBypass.ip.length) rules.push({ type: 'field', ip: customBypass.ip, outboundTag: 'direct' });
 
-  const sanctionDomains = [...geoXray(sanction), ...SANCTION_SUFFIXES.map((d) => `domain:${d}`), ...customSanction.domain, ...customSanction.full.map((d) => `full:${d}`)];
+  const sanctionDomains = [...new Set([...geoXray(sanction), ...SANCTION_SUFFIXES.map((d) => `domain:${d}`), ...customSanction.domain, ...customSanction.full.map((d) => `full:${d}`)])];
   if (sanctionDomains.length) rules.push({ type: 'field', domain: sanctionDomains, outboundTag: 'direct' });
 
   if (blockQuic) {
@@ -252,11 +257,14 @@ export function singboxDns(settings, remoteDoh) {
     }
   }
 
-  servers.push({ type: 'https', tag: 'remote', server: hostOf(remoteDoh), server_port: portOf(remoteDoh), path: pathOf(remoteDoh) });
+  // sing-box 1.11+ requires every domain-based DNS server to name a resolver
+  // for its own host. A local bootstrap resolver breaks the chicken-and-egg.
+  servers.push({ type: 'local', tag: 'bootstrap' });
+  servers.push({ type: 'https', tag: 'remote', server: hostOf(remoteDoh), server_port: portOf(remoteDoh), path: pathOf(remoteDoh), domain_resolver: 'bootstrap' });
 
   if (settings.sanctionBypass) {
     const anti = settings.antiSanctionDns || DEFAULT_ANTI_DOH;
-    servers.push({ type: 'https', tag: 'anti', server: hostOf(anti), server_port: portOf(anti), path: pathOf(anti) });
+    servers.push({ type: 'https', tag: 'anti', server: hostOf(anti), server_port: portOf(anti), path: pathOf(anti), domain_resolver: 'bootstrap' });
     for (const entry of GEO.sanction.singbox) {
       const set = singboxRuleSet('geosite', entry.geosite);
       if (!ruleSets.some((item) => item.tag === set.tag)) ruleSets.push(set);
@@ -274,7 +282,8 @@ export function clashDns(settings, remoteDoh) {
   const policy = {};
   const local = String(settings.localDnsAddress || '').trim();
   if (settings.useLocalDns && local) {
-    for (const group of bypass) policy[`geosite:${group === 'iran' ? 'category-ir' : group === 'china' ? 'category-cn' : 'category-ru'}`] = local;
+    // The policy key follows the same public dataset name as the rule provider.
+    for (const group of bypass) policy[`geosite:${GEO[group].clash[0].file}`] = local;
   }
   if (settings.sanctionBypass) {
     const anti = settings.antiSanctionDns || DEFAULT_ANTI_DOH;
