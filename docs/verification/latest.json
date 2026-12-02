@@ -1,42 +1,42 @@
 {
-  "generatedAt": "2026-12-01T15:29:14.332Z",
-  "node": "v24.22.2",
+  "generatedAt": "2026-12-02T23:19:10.571Z",
+  "node": "v20.20.2",
   "full": true,
   "results": [
     {
       "name": "unit and golden tests",
       "ok": true,
-      "ms": 4276,
-      "detail": "106 unit tests passed"
+      "ms": 34905,
+      "detail": "# duration_ms 34795.557348"
     },
     {
       "name": "syntax, bundle literals, UI gate",
       "ok": true,
-      "ms": 2185,
+      "ms": 2060,
       "detail": "UI check OK: 107 classes, 79 translation keys, no remote assets"
     },
     {
       "name": "installer dry-run",
       "ok": true,
-      "ms": 170,
-      "detail": "Output file:   /home/mhh06/CVS/.cvs-install.json"
+      "ms": 120,
+      "detail": "Output file:   /home/mhh06/CVS-main/.cvs-install.json"
     },
     {
       "name": "panel asset budget",
       "ok": true,
       "ms": 0,
-      "detail": "55.5 KiB gzip of 350 KiB (9 files, 227 KiB raw)"
+      "detail": "55.9 KiB gzip of 350 KiB (9 files, 228 KiB raw)"
     },
     {
       "name": "edge bundle",
       "ok": true,
-      "ms": 93136,
+      "ms": 29060,
       "detail": "--dry-run: exiting now."
     },
     {
       "name": "local edge end-to-end",
       "ok": true,
-      "ms": 6133,
+      "ms": 4429,
       "detail": "16 end-to-end checks passed"
     }
   ],

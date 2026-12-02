@@ -1070,9 +1070,10 @@ async function runDoctor(reg) {
           for (const address of pool.addresses || []) if (!isCfIp(address)) bad.push(`${pool.name}: ${address}`);
         }
         if (bad.length) {
-          warn('These addresses are not Cloudflare IPs, so a client that connects to them cannot reach the Worker:');
+          warn('These addresses are not in Cloudflare\'s published ranges. A clean-IP front that forwards 443 to Cloudflare does work; a plain non-Cloudflare IP does not:');
           for (const entry of bad) say(`    ${entry}`);
-          say('  Fix: edit the server and choose "Automatic", or use a real Cloudflare IP.');
+          say('  Check: curl -s -o /dev/null -w "%{http_code}" --connect-to <edge-host>:443:<ip>:443 https://<edge-host>/ (200 = working front).');
+          say('  If it does not answer, edit the server and choose "Automatic" or a real Cloudflare IP.');
         } else {
           ok('Every configured clean IP is a Cloudflare address.');
         }
