@@ -2,7 +2,7 @@
 import { escapeHtml as esc } from './escape.js';
 import { df, direction, language, languages, nf, setLanguage, t } from './i18n.js';
 
-const VERSION = '1.13.0';
+const VERSION = '1.13.1';
 const BASE = location.pathname.replace(/\/index\.html$/, '').replace(/\/+$/, '');
 const root = document.getElementById('app');
 const app = {

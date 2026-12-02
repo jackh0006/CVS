@@ -2,6 +2,41 @@
 
 All notable changes are documented here.
 
+## 1.13.1 — 2026-12-02
+
+### Fixed: the edge could not be started at all (`error code: 1101`)
+
+1.13.0 removed `nodejs_compat`, which was one cause of the startup failure but
+not the only one. Two further causes were found by bisecting the bundle against
+the live runtime, because the runtime reports nothing: no `wrangler tail`
+events, no invocation in analytics, and the deployment still reports success.
+
+1. **Edge-side Trojan support broke instantiation.** Any build that retained
+   `packages/shared/src/trojan.js` (the SHA-224 tables plus the Trojan parser)
+   answered `1101` on every request, while the identical build without it
+   served normally. The edge now handles VLESS only; the panel warns when a
+   Trojan node is saved. `packages/shared/src/trojan.js` is unchanged for the
+   panel and its tests.
+2. **`TypedArray.from` in the edge graph also broke instantiation.** Replacing
+   `Uint32Array.from(H224)` and `Uint8Array.from(...)` with plain constructors
+   was the difference between a dead and a working Worker. The edge graph is
+   now free of `TypedArray.from`.
+
+### Fixed: a long-lived Worker name could stay broken
+
+`atlas-…` answered `1101` even after the fixed bundle was deployed, while the
+same bundle served `200` under a new name. The script's version record was
+stuck. Deleting the Worker (same name, re-deployed immediately) cleared it.
+
+### Notes
+
+- A freshly deployed `workers.dev` hostname can answer `1042`/`1101` for up to
+  ~3 minutes while the new version propagates. `bash install.sh --doctor` and
+  the installer's probe now tolerate that window.
+- Verified end to end: the live Worker completes a TLS 1.3 handshake to
+  `example.com` through the tunnel (`HTTP/1.1 200 OK`), and answers
+  `101 Switching Protocols` through the clean IP from the generated link.
+
 ## 1.13.0 — 2026-12-02
 
 ### Fixed: every request to the edge returned `1101`

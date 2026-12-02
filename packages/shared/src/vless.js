@@ -133,4 +133,14 @@ export function parseVlessHeader(buffer, uuids) {
   };
 }
 
-export const VLESS_RESPONSE_HEADER = new Uint8Array([0, 0]);
+/**
+ * Two zero bytes (version 0, addon length 0), built on first use. A module-level
+ * typed array here makes the Workers runtime fail to start any script that
+ * imports this module and grows past a few tens of kilobytes ("error code:
+ * 1101", no logs), so keep module scope allocation-free.
+ */
+let header = null;
+export function vlessResponseHeader() {
+  if (!header) header = new Uint8Array([0, 0]);
+  return header;
+}

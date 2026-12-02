@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: MIT
 import { connect } from 'cloudflare:sockets';
 import { formatIPv6, isBlockedDestination, isCfIp, isIpLiteral } from '../../../packages/shared/src/cf-ranges.js';
-import { buildTrojanUdpFrame, parseTrojan, parseTrojanUdpFrame } from '../../../packages/shared/src/trojan.js';
 import {
   DEFAULT_DOH_URL,
-  DnsFrameReader,
   DnsRelay,
   frameDnsPacket
 } from '../../../packages/shared/src/dns-relay.js';
@@ -432,36 +430,32 @@ function blockedPort(port, route) {
   return false;
 }
 
-/** Incremental decoder for Trojan UDP frames (DNS path only). */
-class TrojanFrameReader {
-  constructor(limit = 4096) {
-    this.limit = limit;
-    this.buffer = new Uint8Array(0);
-    this.failed = false;
-  }
-
-  push(chunk) {
-    if (this.failed) return { frames: [], error: 'frame-error' };
-    this.buffer = concat(this.buffer, chunk);
-    const frames = [];
-    while (this.buffer.length) {
-      const parsed = parseTrojanUdpFrame(this.buffer);
-      if (parsed.status === 'more') break;
-      if (parsed.status !== 'ok') {
-        this.failed = true;
-        this.buffer = new Uint8Array(0);
-        return { frames, error: 'frame-error' };
+/**
+ * Incremental UDP-DNS frame reader (VLESS wire format: 2-byte length prefix).
+ */
+function createFrameReader() {
+  let buffer = new Uint8Array(0);
+  let failed = false;
+  return {
+    push(chunk) {
+      if (failed) return { frames: [], error: 'frame-error' };
+      if (!(chunk instanceof Uint8Array) || !chunk.length) return { frames: [] };
+      buffer = concat(buffer, chunk);
+      const frames = [];
+      while (buffer.length >= 2) {
+        const size = (buffer[0] << 8) | buffer[1];
+        if (size < DNS_MIN_PACKET || size > DNS_MAX_FRAME) {
+          failed = true;
+          buffer = new Uint8Array(0);
+          return { frames, error: size > DNS_MAX_FRAME ? 'frame-too-large' : 'frame-too-small' };
+        }
+        if (buffer.length < size + 2) break;
+        frames.push(buffer.slice(2, size + 2));
+        buffer = buffer.slice(size + 2);
       }
-      if (parsed.payload.length > this.limit) {
-        this.failed = true;
-        this.buffer = new Uint8Array(0);
-        return { frames, error: 'frame-too-large' };
-      }
-      frames.push(parsed);
-      this.buffer = this.buffer.slice(parsed.frameLength);
+      return { frames };
     }
-    return { frames };
-  }
+  };
 }
 
 /**
@@ -469,7 +463,6 @@ class TrojanFrameReader {
  * (CONNECT + UDP associate with DNS/53), because the panel offers both.
  */
 export async function handleVless(server, route, earlyData, onTraffic = null, options = {}) {
-  const protocol = route.protocol === 'trojan' ? 'trojan' : 'vless';
   const externalBudget = Number.isInteger(options.dohBudget) ? options.dohBudget : DEFAULT_EXTERNAL_BUDGET;
   // A service-binding call consumes the 1,000/request internal allowance
   // instead of the 50/request external one, so it can safely do more work per
@@ -500,10 +493,10 @@ export async function handleVless(server, route, earlyData, onTraffic = null, op
   let chain = Promise.resolve();
   // One destination socket plus at most one fallback attempt at a time.
   const connections = new ConnectionGuard();
-  const dnsFrames = protocol === 'trojan' ? new TrojanFrameReader() : new DnsFrameReader();
+  const dnsFrames = createFrameReader();
 
-  // Hot path: no await, no allocation and no logging per chunk. onTraffic only
-  // accumulates counters in memory.
+  // Trojan is not handled by the edge: see docs/RUNBOOK.md ("1101 / Trojan").
+  // Hot path: no await, no allocation and no logging per chunk.
   const send = (chunk) => {
     if (closed || server.readyState !== 1) return;
     if (onTraffic && chunk?.length) onTraffic(0, chunk.length);
@@ -573,10 +566,9 @@ export async function handleVless(server, route, earlyData, onTraffic = null, op
       }
       if (!headerSent) {
         headerSent = true;
-        if (protocol === 'vless') await send(VLESS_RESPONSE_HEADER);
+        await send(VLESS_RESPONSE_HEADER);
       }
-      if (protocol === 'vless') await send(frameDnsPacket(answer));
-      else await send(buildTrojanUdpFrame(frame.host || '0.0.0.0', frame.port, answer));
+      await send(frameDnsPacket(answer));
     } finally {
       pendingDns -= 1;
     }
@@ -590,8 +582,7 @@ export async function handleVless(server, route, earlyData, onTraffic = null, op
     }
     for (const frame of frames) {
       if (closed) return;
-      if (protocol === 'trojan') void answerDns(frame);
-      else void answerDns({ host: '0.0.0.0', port: DNS_PORT, payload: frame });
+      void answerDns({ host: '0.0.0.0', port: DNS_PORT, payload: frame });
     }
   };
 
@@ -607,9 +598,7 @@ export async function handleVless(server, route, earlyData, onTraffic = null, op
     if (!ready) {
       buffer = concat(buffer, data);
       if (buffer.length > MAX_HEADER_BYTES) { closeWs(1009); return; }
-      const parsed = protocol === 'trojan'
-        ? parseTrojan(buffer, route.password)
-        : parseVlessRequest(buffer, route.uuids);
+      const parsed = parseVlessRequest(buffer, route.uuids);
       if (parsed.status === 'more') return;
       if (parsed.status === 'bad') { closeWs(1008); return; }
 
@@ -619,7 +608,7 @@ export async function handleVless(server, route, earlyData, onTraffic = null, op
         // instead of waiting for a timeout, which is what broke V2rayNG.
         // The declared address of a UDP associate is only a placeholder, so
         // the destination policy is applied per packet, not here.
-        if (protocol === 'vless' && parsed.port !== DNS_PORT) { closeWs(1008); return; }
+        if (parsed.port !== DNS_PORT) { closeWs(1008); return; }
         if (Array.isArray(route.blockPorts) && route.blockPorts.includes(DNS_PORT)) { closeWs(1008); return; }
         dnsMode = true;
         ready = true;
@@ -637,7 +626,7 @@ export async function handleVless(server, route, earlyData, onTraffic = null, op
       reader = opened.reader || new SocketReader(socket);
       ready = true;
 
-      if (protocol === 'vless') await send(VLESS_RESPONSE_HEADER);
+      await send(VLESS_RESPONSE_HEADER);
       if (parsed.payload && parsed.payload.length) await writer.write(parsed.payload);
 
       const retryTarget = pickUpstream(route);

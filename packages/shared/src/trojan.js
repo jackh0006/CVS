@@ -56,7 +56,9 @@ export function sha224(bytes) {
   padded[paddedLength - 2] = (low >>> 8) & 0xff;
   padded[paddedLength - 1] = low & 0xff;
 
-  const h = Uint32Array.from(H224);
+  // `Uint32Array.from` is not available in the Workers runtime: using it makes
+  // the whole Worker fail to start with an opaque "error code: 1101".
+  const h = new Uint32Array(H224);
   const w = new Uint32Array(64);
 
   for (let offset = 0; offset < padded.length; offset += 64) {
@@ -201,7 +203,11 @@ export function buildTrojanUdpFrame(host, port, payload) {
   let address;
   if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) {
     addressType = 1;
-    address = Uint8Array.from(host.split('.').map((part) => Number(part) & 0xff));
+    // `Uint8Array.from` is not available in the Workers runtime: using it makes
+    // the whole Worker fail to start with an opaque "error code: 1101".
+    const parts = host.split('.');
+    address = new Uint8Array(4);
+    for (let i = 0; i < 4; i++) address[i] = Number(parts[i]) & 0xff;
   } else if (host.includes(':')) {
     addressType = 4;
     address = new Uint8Array(16);
