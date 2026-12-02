@@ -21,6 +21,9 @@
  *   3. UDP to any other port is refused (close 1008)
  *   4. an unknown UUID is refused (close 1008)
  *   5. a wrong HTTP path returns the cover site / 404
+ *   6. Trojan inbound is refused cleanly (close 1008): the edge no longer
+ *      carries the Trojan parser, which stopped the script from instantiating
+ *      on the Workers runtime (see the 1.13.1 changelog entry)
  */
 
 import { createServer } from 'node:http';
@@ -375,25 +378,28 @@ async function run() {
   );
   dns.socket.close();
 
-  // 2b. Trojan CONNECT and Trojan UDP associate (DNS).
+  // 2b. Trojan inbound is disabled on the edge since 1.13.1: retaining the
+  // Trojan parser in the bundle made the script fail to instantiate on the
+  // Workers runtime (every request answered 1101). The config compiler still
+  // emits Trojan nodes (the panel warns), so the edge must refuse Trojan bytes
+  // cleanly for both wire formats instead of crashing.
   const trojanTcp = session(await connectWebSocket(`${wsBase}${TROJAN_PATH}`));
   trojanTcp.socket.send(trojanHeader({ host: '8.8.8.8', port: 53, command: 1 }));
-  trojanTcp.socket.send(tcpFrame);
-  const trojanTcpOk = await waitFor(() => trojanTcp.bytes.length > 0);
-  check('Trojan CONNECT relays TCP', trojanTcpOk, `${trojanTcp.bytes.length} bytes, close=${trojanTcp.closeCode}`);
-  trojanTcp.socket.close();
+  const trojanTcpClosed = await waitFor(() => trojanTcp.closed);
+  check(
+    'Trojan CONNECT is refused (close 1008)',
+    trojanTcpClosed && trojanTcp.closeCode === 1008,
+    `close=${trojanTcp.closeCode} bytes=${trojanTcp.bytes.length}`
+  );
 
   const trojanUdp = session(await connectWebSocket(`${wsBase}${TROJAN_PATH}`));
   trojanUdp.socket.send(trojanHeader({ host: '0.0.0.0', port: 0, command: 3 }));
   trojanUdp.socket.send(trojanUdpFrame('1.1.1.1', 53, dnsQuery('trojan.example')));
-  const trojanUdpOk = await waitFor(() => trojanUdp.bytes.length > 20);
-  // Frame: ATYP(1) ADDR(4) PORT(2) LENGTH(2) CRLF(2) then the DNS answer.
-  const trojanLength = trojanUdp.bytes.length >= 11 ? (trojanUdp.bytes[7] << 8) | trojanUdp.bytes[8] : 0;
-  const trojanId = trojanUdp.bytes.length >= 13 ? (trojanUdp.bytes[11] << 8) | trojanUdp.bytes[12] : -1;
+  const trojanUdpClosed = await waitFor(() => trojanUdp.closed);
   check(
-    'Trojan UDP associate answers DNS/53 through DoH',
-    trojanUdpOk && trojanLength === trojanUdp.bytes.length - 11 && trojanId === 0x1234,
-    `${trojanUdp.bytes.length} bytes, length=${trojanLength}, id=0x${trojanId.toString(16)}`
+    'Trojan UDP associate is refused (close 1008)',
+    trojanUdpClosed && trojanUdp.closeCode === 1008,
+    `close=${trojanUdp.closeCode} bytes=${trojanUdp.bytes.length}`
   );
 
   // 2c. Subrequest budget: 200 queries on one connection must fail *cleanly*
