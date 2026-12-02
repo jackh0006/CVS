@@ -783,7 +783,7 @@ export function validateState(input, env = {}) {
     } else if (!isIpLiteral(node.address.value)) {
       err(errors, where, 'IP address modes need a literal IPv4 or IPv6 address.');
     } else if (!isCfIp(node.address.value)) {
-      warnings.push(`${node.name}: ${node.address.value} is not in Cloudflare's published ranges. A client that connects to it cannot reach this Worker; use "Automatic", a real Cloudflare IP, or a ProxyIP.`);
+      warnings.push(`${node.name}: ${node.address.value} is not in Cloudflare's published ranges, so it only works if it is a clean-IP or ProxyIP front that forwards port 443 to Cloudflare. If the client cannot connect, switch to "Automatic" (the workers.dev host) or a real Cloudflare IP.`);
     }
 
     const defaultSni = node.address.mode === 'domain'
