@@ -5,16 +5,57 @@ profiles. It is the closest equivalent to WireGuard/OpenVPN while keeping the
 traffic path that CVS is built around:
 
 ```text
-Device → Cloudflare IP:443 + SNI → Worker → main exit → website
+VLESS path: Device → Cloudflare IP:443 + SNI → Worker → main exit → website
+WARP path:  Device → Cloudflare WARP endpoint (UDP) → WARP exit → website
 ```
+
+The panel supports **both**. They are different products:
+
+- **WARP / WireGuard** is a direct Cloudflare WireGuard tunnel. It does not use
+  the VPS, the Worker, or the panel main exit. The ISP sees a Cloudflare WARP
+  IP (WireGuard UDP, no HTTPS SNI).
+- **VLESS / Xray / sing-box / Clash** uses the Cloudflare Worker on 443 with
+  the normal SNI and your selected main exit.
+
+## WARP / WireGuard downloads
+
+Open **VPN → Cloudflare WARP / WireGuard**. Press **Generate WARP accounts**
+once. The panel registers two free WARP accounts with Cloudflare and stores the
+key material in KV. Then download:
+
+| Download | Client | Path |
+|---|---|---|
+| `cvs-warp-wireguard-conf.zip` | WireGuard app | Direct WARP. One `.conf` per endpoint. |
+| `cvs-warp-pro-amnezia-conf.zip` | AmneziaVPN, WG Tunnel | WARP with AmneziaWG noise (`Jc`, `Jmin`, `Jmax`, `S1`, `S2`, `H1`–`H4`). |
+| `cvs-warp-singbox.json` | sing-box, Hiddify, NekoBox | Direct WARP, TUN/VPN mode, best endpoint. |
+| `cvs-warp-wow-singbox.json` | sing-box, Hiddify, NekoBox | WARP-on-WARP using the second WARP account. |
+| `cvs-warp-exit-singbox.json` | sing-box, Hiddify, NekoBox | WARP transport → selected HTTP/SOCKS5 proxy exit. |
+| `cvs-warp-wow-exit-singbox.json` | sing-box, Hiddify, NekoBox | WARP-on-WARP → selected proxy exit. |
+
+The proxy-exit profiles are **TCP-only**. HTTP CONNECT cannot carry UDP, and
+the generated profile blocks QUIC/UDP so applications fall back to TCP. The
+standard WireGuard app cannot chain to an HTTP/SOCKS proxy; those profiles are
+for sing-box/Hiddify/NekoBox only.
+
+### Verified WARP paths
+
+The generated profiles were tested on a real VPS that allows WARP:
+
+- Direct WARP: exit `104.28.197.9`, Google `204`.
+- WARP → HTTP proxy (`136.148.77.245`): exit `136.148.77.245`, Google `204`.
+- WARP → SOCKS5 proxy (`160.202.132.156`): exit `160.202.132.156`, Google `204`.
+- WARP-on-WARP and WoW + HTTP exit: Google `204`.
+
+Some ISPs block plain WARP. Use **Warp Pro / AmneziaWG**, or WARP-on-WARP, or
+a scanned WARP endpoint that your ISP allows.
 
 ## Which clients work through Cloudflare?
 
 | Client | Through Cloudflare? | Why |
 |---|---|---|
-| **WireGuard app** | No | WireGuard is UDP-only. Cloudflare Workers/CDN do not accept inbound WireGuard UDP. |
+| **WireGuard app** | WARP direct only | WireGuard is UDP-only. It cannot carry VLESS through the Worker, but it can connect directly to Cloudflare WARP. |
 | **OpenVPN Connect** | No | OpenVPN is not HTTPS. Cloudflare’s orange-cloud proxy only forwards HTTP/HTTPS/WebSocket. |
-| **sing-box / Hiddify / NekoBox** | Yes | Uses the VLESS subscription over Cloudflare 443 with SNI and can run in TUN/VPN mode. |
+| **sing-box / Hiddify / NekoBox** | Yes | Uses the VLESS subscription with SNI, or the WARP profiles, in TUN/VPN mode. |
 | **Xray / v2rayNG / v2rayN** | Yes | Uses the VLESS subscription or Xray JSON profile. |
 | **Clash / Mihomo** | Yes | Uses the generated Clash YAML profile. |
 
