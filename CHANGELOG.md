@@ -2,6 +2,30 @@
 
 All notable changes are documented here.
 
+## 1.16.0 — 2026-12-03
+
+### New: complete VPS exit-proxy guide and installer
+
+A new Guides section (**12 · Build your own exit proxy**) and
+`docs/VPS-EXIT-PROXY.md` explain how to build a SOCKS5 or HTTP CONNECT proxy on
+a VPS for the main-exit feature:
+
+- custom port, username, password and optional DNS name
+- one-command installer: `scripts/setup-exit-proxy.sh`
+- manual Dante SOCKS5 config and manual Squid HTTP CONNECT config
+- DNS-only A record requirement (never orange-cloud the proxy VPS)
+- panel connection, main-exit enablement and `api.ipify.org` verification
+- BBR, TCP keepalive, file-descriptor limits, UFW and provider firewall
+- SSH-key hardening, updates and monitoring
+- exact visibility table for ISP, Cloudflare, VPS and website
+- honest limits: SOCKS5/HTTP between Cloudflare and the VPS is not TLS-encrypted;
+  destination HTTPS is end-to-end; Raw ProxyIP is the 443-only stealth option
+- troubleshooting for auth, firewall, DNS, Squid/Dante and TLS handshake errors
+
+The installer is non-interactive or prompts for type/port/user/password/domain,
+saves credentials to `/root/cvs-exit-proxy.txt` (0600), and supports
+`DRY_RUN=1` for a preview.
+
 ## 1.15.1 — 2026-12-03
 
 ### New: Guides page for every part of the panel
