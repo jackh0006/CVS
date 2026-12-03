@@ -301,12 +301,16 @@ async function connectHttp(upstream, host, port) {
 async function openDestination(host, port, route) {
   let lastError = null;
   const upstream = pickUpstream(route);
+  // A "main exit" deliberately skips the direct Worker route. It fails closed:
+  // if the proxy is down, traffic fails instead of leaking through Cloudflare.
+  const forced = Boolean(route.forceUpstream);
+  if (forced && !upstream) throw new Error('main exit is selected but no proxy is configured');
   // Cloudflare refuses Worker sockets to its own ranges. When the client asked
   // for a Cloudflare IP directly, skip the doomed direct dial instead of
   // burning the whole connect timeout, unless the operator opted in.
   const cloudflareTarget = isIpLiteral(host) && isCfIp(host) && !route.allowCf;
 
-  if (!cloudflareTarget) {
+  if (!forced && !cloudflareTarget) {
     try {
       return { socket: await connectSocket(host, port), viaProxyIp: false };
     } catch (error) {
@@ -354,6 +358,10 @@ async function openDestination(host, port, route) {
       lastError = error;
     }
   }
+
+  // A forced exit never falls through to direct or NAT64: that would silently
+  // expose the Cloudflare egress IP the operator explicitly asked to avoid.
+  if (forced) throw lastError || new Error('main exit unavailable');
 
   if (route.nat64) {
     try {

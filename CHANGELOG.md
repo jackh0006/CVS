@@ -2,6 +2,27 @@
 
 All notable changes are documented here.
 
+## 1.15.0 — 2026-12-03
+
+### New: use a proxy as the main exit, not only a fallback
+
+Each server now has **Use this proxy as the main exit (not just fallback)**.
+When checked, every connection goes through the selected Raw ProxyIP, SOCKS5 or
+HTTP CONNECT proxy and the destination sees that proxy's IP instead of
+Cloudflare. The route fails **closed**: if the proxy is down, the connection
+fails instead of silently leaking through Cloudflare.
+
+- Raw ProxyIP carries TLS/443 traffic; SOCKS5 or HTTP CONNECT is the better
+  choice for all TCP ports.
+- The checkbox is in the server editor next to the ProxyIP selector; the server
+  list shows **via proxy**.
+- The panel warns when a Raw ProxyIP is forced as the main exit.
+
+This changes the exit IP, not the front door: V2RayNG still connects to the
+Cloudflare Worker, and Cloudflare can still see the connection metadata. Google
+and other sites will see the proxy's IP, but cookies/accounts/fingerprints can
+still identify you.
+
 ## 1.14.1 — 2026-12-03
 
 ### Added: choose many Cloudflare IPs inside the server editor

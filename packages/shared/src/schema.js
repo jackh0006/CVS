@@ -272,6 +272,7 @@ export function normalizeNode(node) {
         : []
     },
     upstreamId: typeof source.upstreamId === 'string' ? source.upstreamId : '',
+    forceUpstream: Boolean(source.forceUpstream),
     nat64: normalizeNat64(source.nat64),
     destPorts: Array.isArray(source.destPorts)
       ? [...new Set(source.destPorts.map((x) => Number(x)).filter((x) => Number.isInteger(x) && x > 0 && x < 65536))].slice(0, LIMITS.destPorts)
@@ -824,6 +825,15 @@ export function validateState(input, env = {}) {
       }
     } else if (node.upstreamId && !state.upstreams.some((u) => u.id === node.upstreamId)) {
       err(errors, where, 'Selected upstream does not exist.');
+    }
+    if (node.forceUpstream && !node.upstreamId) {
+      err(errors, where, 'Choose a proxy before making it the main exit.');
+    }
+    if (node.forceUpstream && node.upstreamId !== 'pool') {
+      const selected = state.upstreams.find((u) => u.id === node.upstreamId);
+      if (selected?.type === 'raw') {
+        warnings.push(`${node.name}: Raw ProxyIP main exit only carries TLS/443 traffic; SOCKS5 or HTTP CONNECT is better for all TCP.`);
+      }
     }
     if (node.nat64 && !isIPv6(node.nat64)) {
       err(errors, where, 'NAT64 prefix must be an IPv6 prefix such as 2a02:898:146:64::.');

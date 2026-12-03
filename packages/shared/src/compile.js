@@ -805,6 +805,7 @@ export function buildEdgeConfig(state, at = Date.now()) {
       ...(node.protocol === 'trojan' ? { password: node.auth.password } : {}),
       uuids: [...node.auth.uuids],
       upstream: node.upstreamId === 'pool' ? null : resolveUpstream(state, node),
+      forceUpstream: Boolean(node.forceUpstream),
       upstreams: node.upstreamId === 'pool'
         ? (state.upstreams || []).filter((upstream) => upstream.type === 'raw').map((upstream) => ({
             id: upstream.id,

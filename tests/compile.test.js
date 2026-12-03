@@ -315,3 +315,19 @@ test('validation catches unsafe or impossible combinations', () => {
   result = validateState({ ...state, nodes: [valid] }, ENV);
   assert.equal(result.ok, true, JSON.stringify(result.errors));
 });
+
+test('a proxy can be the main exit, not only a fallback', () => {
+  const state = normalizeState(defaultState(ENV), ENV);
+  state.upstreams = [{ id: 'exit', name: 'VPS exit', type: 'socks5', host: '192.0.2.10', port: 1080, username: '', password: '', notes: '' }];
+  const node = defaultNode(state.settings, { upstreamId: 'exit', forceUpstream: true, transport: { type: 'ws', path: '/api/forced', earlyData: 0 } });
+  state.nodes = [node];
+  const config = buildEdgeConfig(state);
+  assert.equal(config.routes['/api/forced'].forceUpstream, true);
+  assert.equal(config.routes['/api/forced'].upstream.type, 'socks5');
+  assert.equal(validateState(state, ENV).ok, true);
+
+  node.upstreamId = '';
+  const invalid = validateState(state, ENV);
+  assert.equal(invalid.ok, false);
+  assert.ok(invalid.errors.some((error) => /main exit/.test(error.message)));
+});

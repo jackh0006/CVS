@@ -2,7 +2,7 @@
 import { escapeHtml as esc } from './escape.js';
 import { df, nf, t } from './i18n.js';
 
-const VERSION = '1.14.1';
+const VERSION = '1.15.0';
 const BASE = location.pathname.replace(/\/index\.html$/, '').replace(/\/+$/, '');
 const root = document.getElementById('app');
 const app = {
@@ -191,6 +191,7 @@ function blankNode() {
     },
     auth: { uuids: [crypto.randomUUID()] },
     upstreamId: '',
+    forceUpstream: false,
     destPorts: [],
     allowCf: false,
     notes: ''
@@ -545,7 +546,7 @@ function renderNodes() {
           <tbody>
             ${S.nodes.map((node) => `
               <tr>
-                <td><strong>${esc(node.name)}</strong><div class="sub">port ${node.address.port}${node.security.ech ? ' · ECH' : ''}</div></td>
+                <td><strong>${esc(node.name)}</strong><div class="sub">port ${node.address.port}${node.security.ech ? ' · ECH' : ''}${node.forceUpstream ? ' · via proxy' : ''}</div></td>
                 <td class="mono">${esc(nodeAddress(node))}</td>
                 <td class="mono">${esc(node.security.sni || 'auto')}</td>
                 <td class="mono">${esc(node.transport.path)}</td>
@@ -632,8 +633,11 @@ function renderNodeEditor() {
 
           <label class="field full"><span>ProxyIP fallback (optional — BPB-compatible)</span>
             <select name="upstreamId"><option value="">No proxy IP (direct)</option>${S.upstreams.some((u) => u.type === 'raw') ? `<option value="pool"${n.upstreamId === 'pool' ? ' selected' : ''}>Random from ProxyIP pool (${S.upstreams.filter((u) => u.type === 'raw').length})</option>` : ''}${upstreams}</select>
-            <span class="help">For a BPB-style ProxyIP, choose a saved <b>Raw ProxyIP</b>. The Worker retries it only when a direct destination connection fails. Your phone still connects to the Cloudflare Worker.</span>
+            <span class="help">For a BPB-style ProxyIP, choose a saved <b>Raw ProxyIP</b>. By default the Worker retries it only when a direct destination connection fails. Your phone still connects to the Cloudflare Worker.</span>
           </label>
+
+          <label class="check full"><input type="checkbox" name="forceUpstream" ${n.forceUpstream ? 'checked' : ''}><span><b>Use this proxy as the main exit</b> (not just fallback)</span></label>
+          <span class="help full">All traffic goes through the selected proxy and fails closed if it is down — it never leaks through Cloudflare. Raw ProxyIP only carries TLS/443; SOCKS5 or HTTP CONNECT is better for all TCP. The destination then sees the proxy IP, not Cloudflare.</span>
 
           <label class="field full"><span>NAT64 prefix (optional — fallback for IPv4-only destinations)</span>
             <input type="text" name="nat64" value="${esc(n.nat64 || '')}" class="mono" placeholder="2a02:898:146:64::">
@@ -973,7 +977,7 @@ sudo ss -ltnp | grep ':443'`;
     <div class="panel">
       <div class="panel-head"><h2>ProxyIP fallbacks and upstream relays</h2><span class="spacer"></span><span class="faint">Only when direct egress fails</span></div>
       <div class="notice info">
-        <b>BPB-style ProxyIP:</b> select <b>Raw ProxyIP</b>, enter the provider IP/domain, and normally use port <b>443</b>. When a direct Cloudflare-target connection fails or returns no data, the Worker retries the raw TLS stream through this address. Your V2RayNG connection remains to the Cloudflare Worker.
+        <b>BPB-style ProxyIP:</b> select <b>Raw ProxyIP</b>, enter the provider IP/domain, and normally use port <b>443</b>. By default the Worker retries the raw TLS stream through this address only when a direct connection fails. Enable <b>Use this proxy as the main exit</b> in a server to force every connection through it, so the destination sees the proxy IP instead of Cloudflare. Your V2RayNG connection still goes to the Cloudflare Worker.
         <br><b>SOCKS5 / HTTP:</b> use these only for a real relay that explicitly supports that protocol.
       </div>
       <details class="vps-guide" open>
@@ -1502,6 +1506,7 @@ function parseNodeForm(form) {
     },
     auth: { uuids: parseList(fd.get('uuids')), password: String(fd.get('trojanPassword') || '') },
     upstreamId: String(fd.get('upstreamId') || ''),
+    forceUpstream: fd.get('forceUpstream') === 'on',
     nat64: String(fd.get('nat64') || '').trim(),
     destPorts: parseList(fd.get('destPorts')).map(Number).filter((p) => Number.isInteger(p)),
     allowCf: fd.get('allowCf') === 'on',
