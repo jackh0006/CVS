@@ -9,7 +9,7 @@ import {
   nowIso,
   validateState
 } from '../../../packages/shared/src/schema.js';
-import { buildEdgeConfig, buildNodeArtifacts, revokedPaths } from '../../../packages/shared/src/compile.js';
+import { buildEdgeConfig, buildNodeArtifacts, revokedPaths, subscriptionBody } from '../../../packages/shared/src/compile.js';
 import { isIpLiteral, isPrivateIp, isValidHostname } from '../../../packages/shared/src/cf-ranges.js';
 import {
   clearCookie,
@@ -353,6 +353,52 @@ async function testConnect(host, port) {
   return { ok: true, ms };
 }
 
+function activeUsers(state) {
+  return (state.users || []).filter((user) => (
+    user.enabled !== false
+    && (!user.expiresAt || Date.parse(user.expiresAt) > Date.now())
+  ));
+}
+
+const VPN_FORMATS = [
+  {
+    id: 'singbox',
+    name: 'sing-box',
+    filename: 'cvs-singbox.json',
+    platform: 'Android, iOS, Windows, macOS, Linux',
+    note: 'Recommended full-device TUN profile. Works with sing-box, Hiddify and NekoBox.'
+  },
+  {
+    id: 'xray',
+    name: 'Xray',
+    filename: 'cvs-xray.json',
+    platform: 'Android, Windows, Linux',
+    note: 'JSON array for v2rayNG, v2rayN, MahsaNG and Streisand.'
+  },
+  {
+    id: 'xray-single',
+    name: 'Xray single',
+    filename: 'cvs-xray-single.json',
+    platform: 'Android, Windows, Linux',
+    note: 'Single-config JSON for older importers.'
+  },
+  {
+    id: 'clash',
+    name: 'Clash / Mihomo',
+    filename: 'cvs-clash.yaml',
+    platform: 'Windows, macOS, Linux, Android',
+    note: 'YAML profile for Clash Meta and Mihomo.'
+  },
+  {
+    id: 'vless',
+    name: 'VLESS links',
+    filename: 'cvs-vless.txt',
+    platform: 'Any VLESS client',
+    note: 'Plain share links for manual import.'
+  }
+];
+const VPN_FORMAT_IDS = new Set(VPN_FORMATS.map((format) => format.id));
+
 async function handleApi(request, env, sub, url) {
   const method = request.method.toUpperCase();
 
@@ -684,6 +730,37 @@ async function handleApi(request, env, sub, url) {
     const result = await saveState(env, validation.state, state.rev, 'settings.reset', 'Settings reset to defaults.');
     if (result.conflict) return json({ error: 'State changed elsewhere.', state: result.state }, 409);
     return json({ ok: true, state: result.state, meta: await meta(env, result.state) });
+  }
+
+  if (sub === 'vpn' && method === 'GET') {
+    const state = await loadState(env);
+    const users = activeUsers(state);
+    return json({
+      formats: VPN_FORMATS,
+      users: users.map((user) => ({ id: user.id, name: user.name })),
+      edgeHost: state.settings.edgeHost || ''
+    });
+  }
+
+  if (sub.startsWith('vpn/download/') && method === 'GET') {
+    const format = sub.slice('vpn/download/'.length).toLowerCase();
+    if (!VPN_FORMAT_IDS.has(format)) return json({ error: 'Unsupported VPN profile format.' }, 404);
+    const state = await loadState(env);
+    const users = activeUsers(state);
+    const wanted = url.searchParams.get('user') || '';
+    const user = users.find((candidate) => candidate.id === wanted) || users[0];
+    if (!user) return json({ error: 'No active user/subscription. Create a user first.' }, 409);
+    const subscription = buildEdgeConfig(state).subs?.[user.token];
+    const body = subscriptionBody(subscription, format);
+    if (!body) return json({ error: 'This user has no enabled server. Enable a server and publish first.' }, 409);
+    const fileName = VPN_FORMATS.find((item) => item.id === format)?.filename || `cvs-${format}.txt`;
+    return new Response(body.body, {
+      headers: {
+        ...BASE_HEADERS,
+        'content-type': body.type,
+        'content-disposition': `attachment; filename="${fileName}"`
+      }
+    });
   }
 
   if (sub === 'backup' && method === 'GET') {
