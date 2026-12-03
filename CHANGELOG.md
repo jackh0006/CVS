@@ -2,6 +2,22 @@
 
 All notable changes are documented here.
 
+## 1.16.1 — 2026-12-03
+
+### Fixed: exit-proxy installer diagnostics and port conflicts
+
+- The password prompt now loops and generates a strong password when Enter is
+  pressed; a short password no longer aborts the whole run.
+- Before installing, the script stops its **own** previous Squid/Dante service,
+  checks whether the chosen port is already in use, and prints the process that
+  owns it. `10443` is commonly used by Xray/3x-ui, so the message suggests a free
+  port such as `20443` or `20000`.
+- A failed `systemctl restart` no longer exits before diagnostics. The script
+  prints `systemctl status`, the journal and the config parse output, then stops
+  with a clear error.
+- Docs and the Guides page now include the same “port in use / service failed”
+  first-aid steps.
+
 ## 1.16.0 — 2026-12-03
 
 ### New: complete VPS exit-proxy guide and installer

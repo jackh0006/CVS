@@ -92,9 +92,22 @@ else
   printf 'Username (%s): ' "$PROXY_USER"
   read -r answer
   PROXY_USER="${answer:-$PROXY_USER}"
-  printf 'Password (leave empty to generate one): '
-  read -rs PROXY_PASS
-  printf '\n'
+  while :; do
+    printf 'Password (press Enter to generate a strong one): '
+    read -rs PROXY_PASS
+    printf '\n'
+    if [[ -z "$PROXY_PASS" ]]; then
+      if command -v openssl >/dev/null 2>&1; then
+        PROXY_PASS="$(openssl rand -base64 32 | tr -dc 'A-Za-z0-9' | cut -c1-24)"
+      else
+        PROXY_PASS="$(date +%s%N | sha256sum | cut -c1-24)"
+      fi
+      say "No password entered; generated a strong one."
+      break
+    fi
+    if [[ ${#PROXY_PASS} -ge 12 ]]; then break; fi
+    say "Use at least 12 characters, or press Enter to generate one."
+  done
   printf 'Domain for this VPS (optional, e.g. proxy.example.com): '
   read -r answer
   VPS_DOMAIN="${answer:-$VPS_DOMAIN}"
@@ -128,6 +141,19 @@ if [[ "$PROXY_PASS" == *$'\n'* ]]; then die "Password must be one line"; fi
 [[ -z "$VPS_DOMAIN" || "$VPS_DOMAIN" =~ ^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] || die "Domain looks invalid"
 
 is_dry || need_root
+
+# Stop our own previous instance before checking the port, but never stop an
+# unrelated service. A busy port is the most common reason Squid/Dante fails.
+if ! is_dry; then
+  systemctl stop squid >/dev/null 2>&1 || true
+  systemctl stop danted >/dev/null 2>&1 || true
+  if ss -ltn 2>/dev/null | awk '{print $4}' | grep -Eq "[:.]$PROXY_PORT$"; then
+    say "Port $PROXY_PORT is already in use:"
+    ss -ltnp 2>/dev/null | grep ":$PROXY_PORT " || true
+    die "Choose a free port with --port <number>. Common conflicts: 10443 (Xray/3x-ui), 3128, 1080."
+  fi
+fi
+
 is_dry || run apt-get update -y
 is_dry || run env DEBIAN_FRONTEND=noninteractive apt-get install -y curl ca-certificates ufw
 if [[ "$PROXY_TYPE" == "socks5" ]]; then
@@ -206,11 +232,16 @@ LimitNOFILE=65535
 EOF
     systemctl daemon-reload
     systemctl enable danted >/dev/null 2>&1 || true
-    systemctl restart danted
+    if ! systemctl restart danted; then
+      systemctl status danted --no-pager -l || true
+      journalctl -u danted --no-pager -n 60 || true
+      danted -V -f /etc/danted.conf || true
+      die "Dante did not start; see the status and log above"
+    fi
     sleep 1
     systemctl is-active --quiet danted || {
       systemctl status danted --no-pager -l || true
-      journalctl -u danted --no-pager -n 30 || true
+      journalctl -u danted --no-pager -n 60 || true
       die "Dante did not start"
     }
   fi
@@ -270,11 +301,16 @@ LimitNOFILE=65535
 EOF
     systemctl daemon-reload
     systemctl enable squid >/dev/null 2>&1 || true
-    systemctl restart squid
+    if ! systemctl restart squid; then
+      systemctl status squid --no-pager -l || true
+      journalctl -u squid --no-pager -n 60 || true
+      squid -k parse -f /etc/squid/squid.conf || true
+      die "Squid did not start; see the status, log and parse output above"
+    fi
     sleep 1
     systemctl is-active --quiet squid || {
       systemctl status squid --no-pager -l || true
-      journalctl -u squid --no-pager -n 30 || true
+      journalctl -u squid --no-pager -n 60 || true
       die "Squid did not start"
     }
   fi

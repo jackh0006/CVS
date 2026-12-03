@@ -1,31 +1,31 @@
 {
-  "generatedAt": "2026-12-03T15:04:08.212Z",
+  "generatedAt": "2026-12-03T15:18:01.941Z",
   "node": "v20.20.2",
   "full": false,
   "results": [
     {
       "name": "unit and golden tests",
       "ok": true,
-      "ms": 23515,
-      "detail": "# duration_ms 23387.976576"
+      "ms": 23849,
+      "detail": "# duration_ms 23699.881906"
     },
     {
       "name": "syntax, bundle literals, UI gate",
       "ok": true,
-      "ms": 2657,
+      "ms": 1872,
       "detail": "UI check OK: 108 classes, 87 English keys, no remote assets"
     },
     {
       "name": "installer dry-run",
       "ok": true,
-      "ms": 154,
+      "ms": 145,
       "detail": "Output file:   /home/mhh06/CVS-main/.cvs-install.json"
     },
     {
       "name": "panel asset budget",
       "ok": true,
       "ms": 0,
-      "detail": "65.4 KiB gzip of 350 KiB (8 files, 261 KiB raw)"
+      "detail": "65.6 KiB gzip of 350 KiB (8 files, 262 KiB raw)"
     }
   ],
   "failed": 0,

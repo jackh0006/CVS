@@ -322,6 +322,8 @@ free -h
 | Symptom | Check | Fix |
 |---|---|---|
 | Panel Test fails | Is the service listening? `ss -ltnp \| grep <PORT>` | Start the service; check UFW and provider firewall |
+| Squid/Dante fails to start | `journalctl -xeu squid -n 80 --no-pager` or `journalctl -xeu danted -n 80 --no-pager` | Read the first error. A busy port is the most common cause. |
+| Port already in use | `ss -ltnp \| grep ':<PORT>'` | Pick a free port. `10443` is commonly used by Xray/3x-ui; try `20443` or `20000`. |
 | Test OK, client fails auth | Username/password case | Re-enter exactly; re-run `htpasswd`/`chpasswd` |
 | SOCKS5 connects but hangs | Dante logs `connect(2) ... Invalid argument` | Use the HTTP CONNECT option; Dante can be picky in some NAT/loopback setups |
 | HTTP CONNECT returns 407 | Squid auth | Check `/etc/squid/passwd`, restart Squid |

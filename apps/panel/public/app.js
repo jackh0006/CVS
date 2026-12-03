@@ -2,7 +2,7 @@
 import { escapeHtml as esc } from './escape.js';
 import { df, nf, t } from './i18n.js';
 
-const VERSION = '1.16.0';
+const VERSION = '1.16.1';
 const BASE = location.pathname.replace(/\/index\.html$/, '').replace(/\/+$/, '');
 const root = document.getElementById('app');
 const app = {
@@ -1637,6 +1637,7 @@ curl -s --socks5-hostname 127.0.0.1:10808 https://api.ipify.org`;
       <h3>One-command install</h3>
       <div class="notice">Debian 12 or Ubuntu 22.04/24.04. SSH in as root. It asks for type, port, user, password and domain.</div>
       ${codeBlock('guide-vps-install', vpsInstall)}
+      <div class="notice warn" style="margin-top:12px"><b>If the proxy service does not start:</b> run <span class="mono">ss -ltnp | grep ':<PORT>'</span> first. A busy port is the usual cause; <span class="mono">10443</span> is often used by Xray/3x-ui. Choose a free port (for example <span class="mono">20443</span> or <span class="mono">20000</span>), then check <span class="mono">journalctl -xeu squid -n 80 --no-pager</span> or <span class="mono">journalctl -xeu danted -n 80 --no-pager</span>. The 1.16.1 installer stops its own previous service, checks the port, and prints the status/log/config parse on failure.</div>
       <div class="notice warn" style="margin-top:12px"><b>DNS record must be grey-cloud.</b> An orange-clouded proxy record points the Worker at Cloudflare and fails. Use a separate name from the Worker domain. No TLS certificate is needed on the VPS for SOCKS5/HTTP.</div>
 
       <h3>Add it in the panel</h3>
