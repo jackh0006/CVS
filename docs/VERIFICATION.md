@@ -103,14 +103,14 @@ sessions  Total Upload:   9.31 KiB / gzip:  2.75 KiB
 
 ```
 index.html           470 B gzip
-styles.css         7.3 KiB gzip
+styles.css         7.0 KiB gzip
 app.js            33.5 KiB gzip
 escape.js           503 B gzip
 i18n.js           1.9 KiB gzip
 theme.js            440 B gzip
 vendor/qrcode.js 11.8 KiB gzip
 favicon.svg        311 B gzip
-TOTAL            55.8 KiB gzip   (budget 350 KiB)
+TOTAL            55.7 KiB gzip   (budget 350 KiB)
 ```
 
 No external fonts, scripts, styles or images. Everything is served from the

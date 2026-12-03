@@ -1,7 +1,7 @@
 /* ==========================================================================
    CVS control panel — design system
    Tokens first, then primitives, then components, then screens.
-   Logical properties everywhere so RTL works without extra rules.
+   Logical properties keep the layout direction-agnostic.
    No external fonts, no CDN, no build step.
    ========================================================================== */
 
@@ -300,7 +300,6 @@ select {
   background-repeat: no-repeat;
   padding-inline-end: var(--space-8);
 }
-[dir="rtl"] select { background-position: 18px 50%, 13px 50%; }
 .check { display: flex; align-items: center; gap: var(--space-2); min-block-size: var(--tap); font-size: var(--text-sm); cursor: pointer; }
 .check input[type="checkbox"] {
   inline-size: 20px; block-size: 20px; accent-color: var(--accent); cursor: pointer;
@@ -442,7 +441,6 @@ pre.code, .code {
     z-index: var(--z-drawer); transform: translateX(-102%); transition: transform var(--dur-2) var(--ease-out);
     background: var(--panel); box-shadow: var(--shadow-3);
   }
-  [dir="rtl"] .sidebar { transform: translateX(102%); }
   .sidebar.open { transform: none; }
   .sidebar-scrim { position: fixed; inset: 0; background: var(--scrim-soft); z-index: calc(var(--z-drawer) - 1); }
   .content { padding: var(--space-4) var(--space-4) 96px; }
@@ -625,10 +623,6 @@ details.panel[open] > summary::after { content: "−"; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
 }
-
-/* ---------- 15. RTL ------------------------------------------------------ */
-[dir="rtl"] .icon-flip { transform: scaleX(-1); }
-[dir="rtl"] .code-block .copy { inset-inline-end: auto; inset-inline-start: var(--space-2); }
 
 /* ---------- 16. Print ---------------------------------------------------- */
 @media print {
