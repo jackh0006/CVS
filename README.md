@@ -103,6 +103,7 @@ Then, in the panel:
 - **DNS that works:** the edge answers UDP/53 through DoH with a subrequest budget; profiles resolve DNS in the core over non-Cloudflare resolvers (8.8.8.8 / 9.9.9.9).
 - **ProxyIP pool** for Cloudflare-hosted sites, with health tracking and a latency test page. Any server can also use a Raw ProxyIP, SOCKS5 or HTTP CONNECT proxy as its **main exit**, so destinations see the proxy IP instead of Cloudflare (fail-closed). Build one with the [VPS exit-proxy guide](docs/VPS-EXIT-PROXY.md) and `scripts/setup-exit-proxy.sh`.
 - **Panel extras:** a full **Guides** field manual for every feature, client compatibility table, FAQ/troubleshooting, clean-IP scanner generator, exit-IP check, settings export/reset, and a Donate page with the builder's crypto wallets.
+- **VPN downloads:** a panel page with one-click sing-box, Xray, Clash and VLESS profile downloads for full-device TUN/VPN mode. The official WireGuard/OpenVPN apps cannot carry VLESS through Cloudflare; the page explains why and gives the equivalent Cloudflare-safe profiles. See [docs/VPN-PROFILES.md](docs/VPN-PROFILES.md).
 - **Modern control panel:** design-token UI with dark/light themes, an English-only interface, a command palette (Ctrl/Cmd+K), effects levels for old phones, and a UI consistency gate in CI. Screenshots of every screen live in `docs/screens/`; the device checklist is [docs/UI-DEVICE-MATRIX.md](docs/UI-DEVICE-MATRIX.md).
 
 ## Update without rebuilding your setup
