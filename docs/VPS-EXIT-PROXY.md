@@ -279,6 +279,18 @@ Invoke-WebRequest -UseBasicParsing `
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\cvs-proxy\windows-http-proxy.ps1
 ```
 
+It generates a strong password when `-Pass` is omitted and prints it at the
+end. Pass your own values as parameters instead:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\cvs-proxy\windows-http-proxy.ps1 `
+  -Port 7443 -User MHH06 -Pass 'your-long-password'
+```
+
+Use only URL-safe characters in the password (letters, digits, `.`, `,`, `_`,
+`-`); `@ : / ? # %` break the proxy URL. The script writes the final values to
+`C:\cvs-proxy\credentials.txt` and restricts it to Administrators and SYSTEM.
+
 The script:
 
 - adds a Defender exclusion for `C:\cvs-proxy` **before** downloading, because
@@ -289,9 +301,9 @@ The script:
 - opens Windows Firewall for TCP 7443;
 - tests `https://www.google.com/generate_204` locally (expects `204`).
 
-Change `$Port`, `$User`, and `$Pass` at the top of the script before running it
-if you want different values. The password is embedded in the service command
-line, so keep the RDP account and the panel secure.
+The password is embedded in the service command line, so keep the RDP account
+and the panel secure. Re-running with a different `-Pass` rotates the proxy
+password.
 
 Verify from **outside** the VPS (this Linux host is fine):
 
