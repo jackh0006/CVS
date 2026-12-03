@@ -119,25 +119,21 @@ else
   fi
 fi
 
-step "Testing the PAM auth helper"
+step "Writing the NCSA password file"
+METHOD="ncsa"
+HASH="$(openssl passwd -6 "$PASSWORD")"
 if is_dry; then
-  say "  + write /etc/pam.d/squid (pam_unix)"
-  say "  + printf '$USER_NAME <password>' | /usr/lib/squid/basic_pam_auth  (expect OK)"
-  METHOD="pam"
+  say "  + write /etc/squid/passwd with an openssl SHA-512 hash for $USER_NAME and its lowercase alias"
 else
-  cat >/etc/pam.d/squid <<'EOF'
-auth required pam_unix.so
-account required pam_unix.so
-EOF
-  AUTH_RESULT="$(printf '%s %s\n' "$USER_NAME" "$PASSWORD" | /usr/lib/squid/basic_pam_auth 2>/dev/null || true)"
-  if [[ "$AUTH_RESULT" == OK* ]]; then
-    METHOD="pam"
-    say "  PAM: OK"
+  LOWER_NAME="$(printf '%s' "$USER_NAME" | tr '[:upper:]' '[:lower:]')"
+  if [[ "$LOWER_NAME" != "$USER_NAME" ]]; then
+    printf '%s:%s\n%s:%s\n' "$USER_NAME" "$HASH" "$LOWER_NAME" "$HASH" > /etc/squid/passwd
   else
-    METHOD="ncsa"
-    say "  PAM: $AUTH_RESULT"
-    say "  Falling back to the NCSA password file."
+    printf '%s:%s\n' "$USER_NAME" "$HASH" > /etc/squid/passwd
   fi
+  chown proxy:proxy /etc/squid/passwd
+  chmod 640 /etc/squid/passwd
+  runuser -u proxy -- sh -c "printf '%s %s\n' '$USER_NAME' '$PASSWORD' | /usr/lib/squid/basic_ncsa_auth /etc/squid/passwd" || true
 fi
 
 step "Writing /etc/squid/squid.conf"
@@ -145,23 +141,7 @@ if ! is_dry && [[ -f /etc/squid/squid.conf ]]; then
   cp -a /etc/squid/squid.conf "/etc/squid/squid.conf.bak.$(date +%s)"
 fi
 
-AUTH_LINE="/usr/lib/squid/basic_pam_auth"
-if [[ "$METHOD" == "ncsa" ]]; then
-  HASH="$(openssl passwd -6 "$PASSWORD")"
-  if is_dry; then
-    say "  + write /etc/squid/passwd with an openssl SHA-512 hash"
-  else
-    LOWER_NAME="$(printf '%s' "$USER_NAME" | tr '[:upper:]' '[:lower:]')"
-    if [[ "$LOWER_NAME" != "$USER_NAME" ]]; then
-      printf '%s:%s\n%s:%s\n' "$USER_NAME" "$HASH" "$LOWER_NAME" "$HASH" > /etc/squid/passwd
-    else
-      printf '%s:%s\n' "$USER_NAME" "$HASH" > /etc/squid/passwd
-    fi
-    chown proxy:proxy /etc/squid/passwd
-    chmod 640 /etc/squid/passwd
-  fi
-  AUTH_LINE="/usr/lib/squid/basic_ncsa_auth /etc/squid/passwd"
-fi
+AUTH_LINE="/usr/lib/squid/basic_ncsa_auth /etc/squid/passwd"
 
 CONFIG="http_port $PORT
 visible_hostname cvs-exit
