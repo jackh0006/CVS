@@ -10,17 +10,33 @@
 # CVSHTTP service, C:\cvs-proxy, and the CVS HTTP firewall rule.
 
 #Requires -RunAsAdministrator
+param(
+    [int]$Port = 7443,
+    [string]$User = 'MHH06',
+    [string]$Pass = ''
+)
+
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
-$Port = 7443
-$User = 'MHH06'
-$Pass = 'S271m31h41,.,.,.'
 $Dir = 'C:\cvs-proxy'
 $Exe = Join-Path $Dir 'gost.exe'
 $Zip = Join-Path $Dir 'gost.zip'
 $Url = 'https://github.com/go-gost/gost/releases/download/v3.3.3/gost_3.3.3_windows_amd64.zip'
 $Service = 'CVSHTTP'
+
+if (-not $Pass) {
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    $bytes = New-Object byte[] 32
+    $rng.GetBytes($bytes)
+    $Pass = ([Convert]::ToBase64String($bytes) -replace '[^A-Za-z0-9]', '').Substring(0, 24)
+}
+if ($Pass.Length -lt 12 -or $Pass.Length -gt 128 -or $Pass -match '[\r\n]') {
+    throw 'Pass must be 12-128 characters on one line.'
+}
+if ($Pass -match '[@:/?#%]') {
+    throw 'Pass must not contain @ : / ? # or % (they break the proxy URL).'
+}
 
 Write-Host '== CVS Windows HTTP proxy ==' -ForegroundColor Cyan
 New-Item -ItemType Directory -Force -Path $Dir | Out-Null
@@ -96,6 +112,23 @@ Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinu
 Write-Host 'Local HTTP CONNECT test (expect 204):'
 curl.exe --noproxy "*" -s -o NUL -w "LOCAL_HTTP=%{http_code}`n" --proxy "http://127.0.0.1:$Port" --proxy-user "${User}:${Pass}" "https://www.google.com/generate_204"
 
+$credFile = Join-Path $Dir 'credentials.txt'
+@(
+    'CVS Windows HTTP CONNECT proxy',
+    "Host: <this VPS public IP or DNS-only domain>",
+    "Port: $Port",
+    "Username: $User",
+    "Password: $Pass",
+    "Service: $Service",
+    "Installed: $(Get-Date -Format o)"
+) | Set-Content -Path $credFile -Encoding ASCII
+try {
+    icacls $credFile /inheritance:r /grant:r 'BUILTIN\Administrators:F' 'NT AUTHORITY\SYSTEM:F' | Out-Null
+} catch {}
+
+Write-Host ''
+Write-Host "Password: $Pass" -ForegroundColor Yellow
+Write-Host "Credentials saved to $credFile"
 Write-Host ''
 Write-Host 'Use in CVS panel:' -ForegroundColor Green
 Write-Host "  Network -> ProxyIP fallbacks -> HTTP CONNECT"
