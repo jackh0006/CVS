@@ -11,6 +11,7 @@ const EN = {
   'nav.home': 'Home',
   'nav.servers': 'Servers',
   'nav.users': 'Users',
+  'nav.vpn': 'VPN',
   'nav.network': 'Network',
   'nav.setup': 'Setup',
   'nav.sessions': 'Sessions',
