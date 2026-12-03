@@ -513,11 +513,33 @@ export async function handleVless(server, route, earlyData, onTraffic = null, op
     } catch {}
   };
 
-  const closeWs = (code = 1000) => {
+  let activeTimer = null;
+  let activeCheck = false;
+  const closeWs = (code = 1000, reason = '') => {
     if (closed) return;
     closed = true;
-    try { server.close(code); } catch {}
+    if (activeTimer) { clearInterval(activeTimer); activeTimer = null; }
+    try { server.close(code, reason); } catch {}
   };
+
+  // A deleted or disabled route must close its live tunnels even when the
+  // session hub is unavailable or the session is hidden. loadConfig() caches
+  // for 10 seconds, so this is at most one KV read per isolate per 10 seconds.
+  if (typeof options.stillActive === 'function') {
+    activeTimer = setInterval(() => {
+      if (closed) {
+        if (activeTimer) { clearInterval(activeTimer); activeTimer = null; }
+        return;
+      }
+      if (activeCheck) return;
+      activeCheck = true;
+      Promise.resolve()
+        .then(() => options.stillActive())
+        .then((active) => { if (!active) closeWs(1000, 'removed by owner'); })
+        .catch(() => {})
+        .finally(() => { activeCheck = false; });
+    }, 5000);
+  }
 
   /**
    * Stop accepting new DNS queries but let the answers already in flight be
@@ -665,10 +687,12 @@ export async function handleVless(server, route, earlyData, onTraffic = null, op
 
   server.addEventListener('close', () => {
     closed = true;
+    if (activeTimer) { clearInterval(activeTimer); activeTimer = null; }
     closeSocket();
   });
   server.addEventListener('error', () => {
     closed = true;
+    if (activeTimer) { clearInterval(activeTimer); activeTimer = null; }
     closeSocket();
   });
 

@@ -2,7 +2,7 @@
 import { escapeHtml as esc } from './escape.js';
 import { df, direction, language, languages, nf, setLanguage, t } from './i18n.js';
 
-const VERSION = '1.13.2';
+const VERSION = '1.13.3';
 const BASE = location.pathname.replace(/\/index\.html$/, '').replace(/\/+$/, '');
 const root = document.getElementById('app');
 const app = {
@@ -1344,9 +1344,11 @@ async function publish(options = {}) {
       else toast(`Published ${result.routes} route(s), ${result.subscriptions} subscription(s).${result.closedSessions ? ` Closed ${result.closedSessions} live connection(s).` : ''}`);
     }
     render();
+    return true;
   } catch (error) {
     const first = error.data && error.data.errors && error.data.errors[0] ? ` ${error.data.errors[0].message}` : '';
     toast(`${error.message}${first}`, 'err');
+    return false;
   }
 }
 
@@ -1859,8 +1861,10 @@ async function handleAction(action, el) {
     for (const user of app.S.users) {
       user.nodeIds = (user.nodeIds || []).filter((id) => id !== node.id);
     }
-    await save();
-    await publish({ silent: true });
+    const saved = await save();
+    if (!saved) return;
+    const published = await publish({ silent: true });
+    if (!published) toast('Server removed and its route revoked. Publish again to refresh subscriptions.', 'warn');
     app.view = 'nodes';
     app.edit = null;
     render();

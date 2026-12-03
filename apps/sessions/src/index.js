@@ -83,12 +83,14 @@ export class SessionHub {
     console.log('hub-ws-close', record.id, Boolean(record.kill));
     try { ws.close(1000, 'closed'); } catch {}
     await this.state.storage.delete(`session:${record.id}`);
+    await this.state.storage.delete(`kill:${record.id}`);
   }
 
   async webSocketError(ws) {
     const record = ws.deserializeAttachment();
     if (!record || !record.id) return;
     await this.state.storage.delete(`session:${record.id}`);
+    await this.state.storage.delete(`kill:${record.id}`);
   }
 
   async list() {
@@ -101,7 +103,8 @@ export class SessionHub {
         await this.state.storage.delete(key);
         continue;
       }
-      if (record.kill || record.visible === false) continue;
+      const killed = await this.state.storage.get(`kill:${record.id}`);
+      if (record.kill || killed || record.visible === false) continue;
       sessions.push(record);
     }
     sessions.sort((a, b) => String(b.lastSeen).localeCompare(String(a.lastSeen)));
@@ -135,13 +138,14 @@ export class SessionHub {
     const id = String(body?.id || '');
     const record = await this.state.storage.get(`session:${id}`);
     if (!record) return json({ ok: false, missing: true }, 404);
+    const killed = await this.state.storage.get(`kill:${id}`);
     const usage = await this.addTraffic(body?.up, body?.down);
     record.lastSeen = now();
     record.bytesUp = (Number(record.bytesUp) || 0) + trafficValue(body?.up);
     record.bytesDown = (Number(record.bytesDown) || 0) + trafficValue(body?.down);
     await this.state.storage.put(`session:${id}`, record);
     const limitBytes = limitValue(body?.limitBytes);
-    return json({ ok: true, kill: Boolean(record.kill), limitReached: Boolean(limitBytes && usage.total >= limitBytes) });
+    return json({ ok: true, kill: Boolean(record.kill || killed), limitReached: Boolean(limitBytes && usage.total >= limitBytes) });
   }
 
   async addTraffic(upValue, downValue) {
@@ -185,7 +189,34 @@ export class SessionHub {
       found = true;
       console.log('hub-kill-marked', id, found);
     }
+    if (found) await this.state.storage.put(`kill:${id}`, true);
     return found;
+  }
+
+  /** Mark every session whose path was revoked in one Durable Object call. */
+  async killPaths(paths) {
+    const wanted = new Set((Array.isArray(paths) ? paths : []).filter((path) => typeof path === 'string' && path));
+    if (!wanted.size) return json({ ok: true, closed: 0 });
+    for (const ws of this.state.getWebSockets()) {
+      const record = ws.deserializeAttachment();
+      if (!record || !wanted.has(record.path)) continue;
+      record.kill = true;
+      record.lastSeen = now();
+      ws.serializeAttachment(record);
+      try { ws.close(1000, 'killed'); } catch {}
+    }
+    const entries = await this.state.storage.list({ prefix: 'session:' });
+    let closed = 0;
+    for (const [key, record] of entries) {
+      if (!record || !wanted.has(record.path)) continue;
+      record.kill = true;
+      record.lastSeen = now();
+      await this.state.storage.put(key, record);
+      await this.state.storage.put(`kill:${record.id}`, true);
+      closed += 1;
+    }
+    console.log('hub-kill-paths', [...wanted].join(','), closed);
+    return json({ ok: true, closed });
   }
 
   async fetch(request) {
@@ -205,9 +236,16 @@ export class SessionHub {
     if (route === 'status') {
       const id = url.searchParams.get('id') || '';
       const record = await this.state.storage.get(`session:${id}`);
+      const killed = await this.state.storage.get(`kill:${id}`);
       console.log('hub-status', id, record ? record.kill : 'missing');
       if (!record) return json({ ok: false, missing: true }, 404);
-      return json({ ok: true, kill: Boolean(record.kill), lastSeen: record.lastSeen });
+      return json({ ok: true, kill: Boolean(record.kill || killed), lastSeen: record.lastSeen });
+    }
+
+    if (route === 'kill-paths' && request.method === 'POST') {
+      let body = {};
+      try { body = await request.json(); } catch {}
+      return this.killPaths(body.paths);
     }
 
     if (route === 'kill' || route === 'remove') {
@@ -217,7 +255,10 @@ export class SessionHub {
       if (!id) return json({ error: 'Missing session id.' }, 400);
       await this.addTraffic(body.up, body.down);
       const found = await this.closeSession(id);
-      if (route === 'remove') await this.state.storage.delete(`session:${id}`);
+      if (route === 'remove') {
+        await this.state.storage.delete(`session:${id}`);
+        await this.state.storage.delete(`kill:${id}`);
+      }
       if (!found) return json({ error: 'Session already closed.' }, 404);
       return json({ ok: true });
     }

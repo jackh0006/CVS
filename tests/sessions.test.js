@@ -122,3 +122,42 @@ test('tracks today’s relay traffic and reports when a daily cap is reached', a
   assert.equal(usage.down, 3400);
   assert.equal(usage.total, 4600);
 });
+
+test('kill-paths revokes every session on a deleted path in one call', async () => {
+  const now = new Date().toISOString();
+  const { hub, storage } = makeHub({
+    'session:a1': { id: 'a1', path: '/api/old', lastSeen: now, kill: false, visible: true },
+    'session:a2': { id: 'a2', path: '/api/old', lastSeen: now, kill: false, visible: false },
+    'session:b1': { id: 'b1', path: '/api/keep', lastSeen: now, kill: false, visible: true }
+  });
+  const response = await hub.fetch(new Request('https://hub/kill-paths', {
+    method: 'POST',
+    body: JSON.stringify({ paths: ['/api/old'] })
+  }));
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).closed, 2, 'hidden sessions are revoked too');
+  assert.equal(storage.map.get('session:a1').kill, true);
+  assert.equal(storage.map.get('session:a2').kill, true);
+  assert.equal(storage.map.get('session:b1').kill, false);
+
+  const touched = await hub.fetch(new Request('https://hub/touch', {
+    method: 'POST',
+    body: JSON.stringify({ id: 'a1' })
+  }));
+  assert.equal((await touched.json()).kill, true, 'the edge sees the kill on its next touch');
+});
+
+test('a kill marker survives a concurrent touch that rewrites the record', async () => {
+  const now = new Date().toISOString();
+  const { hub, storage } = makeHub({
+    'session:r1': { id: 'r1', path: '/api/old', lastSeen: now, kill: false, visible: true },
+    'kill:r1': true
+  });
+  const touched = await hub.fetch(new Request('https://hub/touch', {
+    method: 'POST',
+    body: JSON.stringify({ id: 'r1' })
+  }));
+  assert.equal((await touched.json()).kill, true);
+  const listed = await (await hub.fetch(new Request('https://hub/list'))).json();
+  assert.equal(listed.sessions.some((session) => session.id === 'r1'), false);
+});

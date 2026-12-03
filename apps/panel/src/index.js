@@ -267,6 +267,20 @@ async function saveState(env, next, expectedRev, action, detail) {
  */
 async function closeRevokedSessions(env, paths) {
   if (!env.SESSION_HUB || !paths.length) return 0;
+  // One Durable Object call marks every matching session, including hidden
+  // ones, so a long list cannot exceed a subrequest limit or stop halfway.
+  try {
+    const response = await env.SESSION_HUB.fetch('https://hub/kill-paths', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ paths })
+    });
+    if (response.ok) {
+      const result = await response.json();
+      return Number(result.closed) || 0;
+    }
+  } catch {}
+  // Older hubs only expose /list + /kill. Keep a best-effort fallback.
   try {
     const listResponse = await env.SESSION_HUB.fetch('https://hub/list');
     if (!listResponse.ok) return 0;
@@ -275,12 +289,14 @@ async function closeRevokedSessions(env, paths) {
     let closed = 0;
     for (const session of data.sessions || []) {
       if (!revoked.has(session.path)) continue;
-      await env.SESSION_HUB.fetch('https://hub/kill', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ id: session.id })
-      });
-      closed += 1;
+      try {
+        const response = await env.SESSION_HUB.fetch('https://hub/kill', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ id: session.id })
+        });
+        if (response.ok) closed += 1;
+      } catch {}
     }
     return closed;
   } catch {
@@ -494,7 +510,21 @@ async function handleApi(request, env, sub, url) {
     }
     const result = await saveState(env, validation.state, Number(body.rev), 'state.update', 'Panel state saved.');
     if (result.conflict) return json({ error: 'State changed elsewhere. Reload and try again.', state: result.state }, 409);
-    return json({ state: result.state, meta: await meta(env, result.state), warnings: validation.warnings });
+    // Removing or disabling a server must take effect even if the separate
+    // Publish request never arrives (closed tab, network failure, API client).
+    // Revoke only the removed routes; other unpublished edits stay drafts.
+    let revokedSessions = 0;
+    const published = await env.CVS_KV.get('edge:config', 'json').catch(() => null);
+    if (published && published.routes) {
+      const removed = revokedPaths(published, buildEdgeConfig(result.state));
+      if (removed.length) {
+        const trimmed = { ...published, routes: { ...published.routes } };
+        for (const path of removed) delete trimmed.routes[path];
+        await env.CVS_KV.put('edge:config', JSON.stringify(trimmed));
+        revokedSessions = await closeRevokedSessions(env, removed);
+      }
+    }
+    return json({ state: result.state, meta: await meta(env, result.state), warnings: validation.warnings, revokedSessions });
   }
 
   if (sub === 'preview' && method === 'POST') {

@@ -191,7 +191,14 @@ async function handle(request, env) {
           : null;
         handleVless(server, route, decodeEarlyData(request.headers.get('sec-websocket-protocol')), tracking.traffic, {
           dnsServiceFetch,
-          dohBudget: Number.isInteger(config.settings?.dohBudget) ? config.settings.dohBudget : undefined
+          dohBudget: Number.isInteger(config.settings?.dohBudget) ? config.settings.dohBudget : undefined,
+          // The hub kill is the fast path; this check also closes a tunnel when
+          // the hub call failed, the hub is down, or sessions are hidden.
+          stillActive: async () => {
+            const latest = await loadConfig(env);
+            if (!latest) return true;
+            return Boolean(latest.routes && latest.routes[url.pathname]);
+          }
         }).catch(() => {
           try { server.close(1011); } catch {}
         });

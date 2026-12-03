@@ -2,6 +2,39 @@
 
 All notable changes are documented here.
 
+## 1.13.3 — 2026-12-03
+
+### Fixed: deleting a server left live tunnels running
+
+Deleting or disabling a server removed the route from `edge:config`, so new
+connections failed, but established WebSockets kept relaying. The panel tried
+to close them by listing the session hub and calling `/hub/kill` once per
+session. That was fragile: one failed call aborted the loop, a long session list
+could hit a subrequest limit, hidden sessions were never listed, and a
+concurrent `/hub/touch` could overwrite the kill flag.
+
+The revocation path is now deterministic:
+
+- The hub has a single `POST /hub/kill-paths` call that marks every session on
+  the revoked paths (including hidden ones) and returns the count. The panel uses
+  it, with the old per-session loop only as a compatibility fallback.
+- A `kill:<id>` marker is written next to the session record, so a concurrent
+  traffic update can no longer erase the kill signal. `list`, `status` and
+  `touch` all honour it.
+- Every edge relay checks its own route against `edge:config` every 5 seconds
+  and closes with `1000` when the route is gone. This works even if the session
+  hub is unavailable or live-session visibility is off.
+- Saving state now revokes removed routes immediately, even if the separate
+  Publish request never arrives (closed tab, network failure, API client).
+  Other unpublished edits still stay drafts.
+- The delete dialog only reports success after the save; a failed publish shows
+  a warning instead of silently leaving the old subscription.
+
+Verified on the live deployment: a TLS 1.3 tunnel through a temporary node was
+open, the node was deleted with only the state save (no Publish call), the route
+disappeared from `edge:config`, and the tunnel closed with code `1000` within
+seconds; `revokedSessions` reported the matching sessions.
+
 ## 1.13.2 — 2026-12-03
 
 ### Fixed: UDP/53 (DNS through the tunnel) closed with 1011
