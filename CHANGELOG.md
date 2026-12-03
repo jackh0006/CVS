@@ -2,6 +2,52 @@
 
 All notable changes are documented here.
 
+## 1.18.1 — 2026-12-03
+
+- WARP account generation now keeps the first account when the second
+  registration call fails, so direct WARP and proxy-exit profiles still work;
+  WARP-on-WARP can be retried after the cooldown.
+- The WARP account creation timestamp is formatted in the panel.
+
+## 1.18.0 — 2026-12-03
+
+### New: WARP / WireGuard profiles
+
+The VPN page now has a Cloudflare WARP section. It registers free WARP
+accounts through Cloudflare’s public API, stores the key material in panel KV,
+and generates:
+
+- standard WireGuard `.conf` ZIPs (direct WARP, for the WireGuard app);
+- AmneziaWG / WARP Pro `.conf` ZIPs with noise fields (AmneziaVPN, WG Tunnel);
+- sing-box WARP profiles with TUN/VPN mode;
+- WARP-on-WARP (WoW) sing-box profiles using a second WARP account;
+- WARP + HTTP/SOCKS5 exit sing-box profiles, where WARP is the transport and
+  the selected panel upstream is the final exit;
+- WoW + HTTP/SOCKS5 exit profiles.
+
+All downloads require panel authentication and are served as attachments. The
+metadata API never exposes private keys. WARP endpoints and DNS/MTU/keepalive/
+Amnezia defaults are validated and stored in KV.
+
+### Verified
+
+- Standard WireGuard `.conf` brought up a real WARP tunnel on a VPS.
+- Direct sing-box WARP exit: `104.28.197.9`, Google `204`.
+- WARP → HTTP exit (`136.148.77.245`): exit `136.148.77.245`, Google `204`.
+- WARP → SOCKS5 exit (`160.202.132.156`): exit `160.202.132.156`, Google `204`.
+- WARP-on-WARP and WoW + HTTP exit also returned `204`.
+- The WARP API registration works from the panel Worker; `sing-box check`
+  passes for direct, WoW, HTTP-exit and SOCKS-exit profiles.
+
+### Limits
+
+- WARP is a direct Cloudflare WireGuard tunnel; it does not use the VPS or the
+  panel main exit and has no HTTPS SNI.
+- HTTP/SOCKS proxy exits are TCP-only. The generated sing-box profile blocks
+  UDP/QUIC for stability.
+- The standard WireGuard app cannot chain to an HTTP/SOCKS proxy; use the
+  sing-box/Hiddify/NekoBox profiles for that.
+
 ## 1.17.0 — 2026-12-03
 
 ### New: VPN downloads page
