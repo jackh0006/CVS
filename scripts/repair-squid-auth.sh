@@ -109,6 +109,14 @@ else
       || useradd --system --no-create-home --shell /usr/sbin/nologin "$USER_NAME"
   fi
   printf '%s:%s\n' "$USER_NAME" "$PASSWORD" | chpasswd
+  # Squid may lowercase Basic-auth usernames; keep a lowercase alias too.
+  LOWER_NAME="$(printf '%s' "$USER_NAME" | tr '[:upper:]' '[:lower:]')"
+  if [[ "$LOWER_NAME" != "$USER_NAME" ]]; then
+    if ! id "$LOWER_NAME" >/dev/null 2>&1; then
+      useradd --system --no-create-home --shell /usr/sbin/nologin "$LOWER_NAME" 2>/dev/null || true
+    fi
+    printf '%s:%s\n' "$LOWER_NAME" "$PASSWORD" | chpasswd
+  fi
 fi
 
 step "Testing the PAM auth helper"
@@ -143,7 +151,12 @@ if [[ "$METHOD" == "ncsa" ]]; then
   if is_dry; then
     say "  + write /etc/squid/passwd with an openssl SHA-512 hash"
   else
-    printf '%s:%s\n' "$USER_NAME" "$HASH" > /etc/squid/passwd
+    LOWER_NAME="$(printf '%s' "$USER_NAME" | tr '[:upper:]' '[:lower:]')"
+    if [[ "$LOWER_NAME" != "$USER_NAME" ]]; then
+      printf '%s:%s\n%s:%s\n' "$USER_NAME" "$HASH" "$LOWER_NAME" "$HASH" > /etc/squid/passwd
+    else
+      printf '%s:%s\n' "$USER_NAME" "$HASH" > /etc/squid/passwd
+    fi
     chown proxy:proxy /etc/squid/passwd
     chmod 640 /etc/squid/passwd
   fi
@@ -155,6 +168,7 @@ visible_hostname cvs-exit
 httpd_suppress_version_string on
 acl CONNECT method CONNECT
 auth_param basic program $AUTH_LINE
+auth_param basic casesensitive on
 auth_param basic realm CVS exit proxy
 acl authenticated proxy_auth REQUIRED
 http_access allow authenticated

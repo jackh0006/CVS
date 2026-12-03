@@ -256,7 +256,12 @@ else
       cp -a /etc/squid/passwd "/etc/squid/passwd.bak.$(date +%s)"
     fi
     HASH="$(openssl passwd -6 "$PROXY_PASS")"
-    printf '%s:%s\n' "$PROXY_USER" "$HASH" > /etc/squid/passwd
+    LOWER_USER="$(printf '%s' "$PROXY_USER" | tr '[:upper:]' '[:lower:]')"
+    if [[ "$LOWER_USER" != "$PROXY_USER" ]]; then
+      printf '%s:%s\n%s:%s\n' "$PROXY_USER" "$HASH" "$LOWER_USER" "$HASH" > /etc/squid/passwd
+    else
+      printf '%s:%s\n' "$PROXY_USER" "$HASH" > /etc/squid/passwd
+    fi
     chown proxy:proxy /etc/squid/passwd
     chmod 640 /etc/squid/passwd
   fi
@@ -271,6 +276,7 @@ visible_hostname cvs-exit
 httpd_suppress_version_string on
 acl CONNECT method CONNECT
 auth_param basic program /usr/lib/squid/basic_ncsa_auth /etc/squid/passwd
+auth_param basic casesensitive on
 auth_param basic realm CVS exit proxy
 auth_param basic credentialsttl 8 hours
 acl authenticated proxy_auth REQUIRED

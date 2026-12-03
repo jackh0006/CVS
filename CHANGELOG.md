@@ -2,6 +2,24 @@
 
 All notable changes are documented here.
 
+## 1.16.3 — 2026-12-03
+
+### Fixed: Squid lowercased the proxy username
+
+Squid’s `auth_param basic casesensitive` defaults to **off**, so `MHH06` reached
+the auth helper as `mhh06`. With a system user or password-file entry named
+`MHH06`, every request returned `407 Proxy Authentication Required`, even though
+the helper said `OK` when tested directly.
+
+The installer and repair script now:
+
+- set `auth_param basic casesensitive on`;
+- create both the exact username and its lowercase alias;
+- write both entries into the NCSA password file when that fallback is used.
+
+If upgrading an existing VPS, either add `auth_param basic casesensitive on`,
+or create the lowercase user/entry with the same password.
+
 ## 1.16.2 — 2026-12-03
 
 ### New: Squid auth repair script
