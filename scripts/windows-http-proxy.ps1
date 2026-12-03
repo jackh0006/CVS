@@ -1,14 +1,17 @@
 # SPDX-License-Identifier: MIT
-# CVS HTTP CONNECT exit proxy for Windows Server / Windows 10-11.
-# Run in an elevated PowerShell:
+# CVS HTTP CONNECT exit proxy for Windows Server 2016+ / Windows 10-11.
+#
+# Run in an elevated PowerShell (RDP is fine):
 #   powershell -NoProfile -ExecutionPolicy Bypass -File C:\cvs-proxy\windows-http-proxy.ps1
 #
-# It installs Gost as a Windows service on TCP 7443 with HTTP CONNECT,
-# username MHH06 and the configured password, then opens the firewall and
-# tests locally. It does not touch other services.
+# It installs Gost as a Windows service on TCP 7443 with HTTP CONNECT and Basic
+# auth, opens Windows Firewall, adds a Defender exclusion for the install
+# folder, configures service recovery, and tests locally. It only touches the
+# CVSHTTP service, C:\cvs-proxy, and the CVS HTTP firewall rule.
 
 #Requires -RunAsAdministrator
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 
 $Port = 7443
 $User = 'MHH06'
@@ -22,6 +25,25 @@ $Service = 'CVSHTTP'
 Write-Host '== CVS Windows HTTP proxy ==' -ForegroundColor Cyan
 New-Item -ItemType Directory -Force -Path $Dir | Out-Null
 
+# Gost is a single unsigned Go binary. Defender sometimes quarantines it while
+# it is being unpacked, so exclude only this folder/process before downloading.
+try {
+    Add-MpPreference -ExclusionPath $Dir -ErrorAction SilentlyContinue
+    Add-MpPreference -ExclusionProcess $Exe -ErrorAction SilentlyContinue
+} catch {
+    Write-Host 'Defender is not available; continuing.' -ForegroundColor Yellow
+}
+
+# Stop the old service first: otherwise the port preflight would always fail on
+# a re-run even though CVSHTTP itself owns the listener.
+if (Get-Service $Service -ErrorAction SilentlyContinue) {
+    Write-Host 'Stopping old CVSHTTP service...'
+    Stop-Service $Service -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 1
+    sc.exe delete $Service | Out-Null
+    Start-Sleep -Seconds 2
+}
+
 $busy = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
 if ($busy) {
     Write-Host "Port $Port is already in use by PID $($busy.OwningProcess). Choose another port in this script." -ForegroundColor Red
@@ -29,23 +51,32 @@ if ($busy) {
 }
 
 if (-not (Test-Path $Exe)) {
-    Write-Host "Downloading Gost..."
-    Invoke-WebRequest -Uri $Url -OutFile $Zip -UseBasicParsing
+    if (Test-Path $Zip) { Remove-Item $Zip -Force }
+    Write-Host 'Downloading Gost...'
+    $ok = $false
+    for ($i = 1; $i -le 3; $i++) {
+        try {
+            Invoke-WebRequest -Uri $Url -OutFile $Zip -UseBasicParsing
+            $ok = $true
+            break
+        } catch {
+            Write-Host "Download attempt $i failed: $($_.Exception.Message)" -ForegroundColor Yellow
+            Start-Sleep -Seconds 3
+        }
+    }
+    if (-not $ok) { throw 'Could not download gost.zip after 3 attempts' }
+    Write-Host 'Extracting...'
     Expand-Archive -LiteralPath $Zip -DestinationPath $Dir -Force
+    Remove-Item $Zip -Force -ErrorAction SilentlyContinue
 }
 if (-not (Test-Path $Exe)) { throw 'gost.exe was not extracted' }
-
-Write-Host 'Stopping old CVSHTTP service...'
-if (Get-Service $Service -ErrorAction SilentlyContinue) {
-    Stop-Service $Service -Force -ErrorAction SilentlyContinue
-    Start-Sleep -Seconds 1
-    sc.exe delete $Service | Out-Null
-    Start-Sleep -Seconds 1
-}
 
 $binPath = "`"$Exe`" -L http://${User}:${Pass}@:${Port}"
 Write-Host 'Creating service...'
 New-Service -Name $Service -BinaryPathName $binPath -StartupType Automatic -Description 'CVS HTTP CONNECT exit proxy' | Out-Null
+sc.exe config $Service start= auto | Out-Null
+# Restart on crash, and again after 5 s; reset the failure counter daily.
+sc.exe failure $Service reset= 86400 actions= restart/5000/restart/5000/restart/5000 | Out-Null
 
 Remove-NetFirewallRule -DisplayName "CVS HTTP $Port" -ErrorAction SilentlyContinue
 New-NetFirewallRule -DisplayName "CVS HTTP $Port" -Direction Inbound -Protocol TCP -LocalPort $Port -Action Allow | Out-Null
@@ -54,8 +85,11 @@ Write-Host 'Starting service...'
 Start-Service $Service
 Start-Sleep -Seconds 3
 
+$svc = Get-Service $Service
 Write-Host 'Service status:'
-Get-Service $Service | Format-Table Name, Status, StartType -AutoSize
+$svc | Format-Table Name, Status, StartType -AutoSize
+if ($svc.Status -ne 'Running') { throw "CVSHTTP is $($svc.Status); check Event Viewer and C:\cvs-proxy" }
+
 Write-Host 'Listener:'
 Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Format-Table LocalAddress, LocalPort, State, OwningProcess -AutoSize
 
@@ -67,7 +101,7 @@ Write-Host 'Use in CVS panel:' -ForegroundColor Green
 Write-Host "  Network -> ProxyIP fallbacks -> HTTP CONNECT"
 Write-Host "  Host = <this VPS public IP or DNS-only domain>"
 Write-Host "  Port = $Port"
-Write-Host "  Username = $User"
+Write-Host "  Username = $User (Basic auth is case-sensitive)"
 Write-Host "  Password = $Pass"
 Write-Host "Then test from outside with:"
 Write-Host "  curl --proxy http://<VPS_IP>:${Port} --proxy-user '${User}:${Pass}' https://www.google.com/generate_204"
