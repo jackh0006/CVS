@@ -297,9 +297,14 @@ The script:
   Defender can quarantine the unsigned Gost binary while it is being unzipped;
 - downloads Gost `3.3.3` (Windows amd64) from GitHub;
 - installs it as the `CVSHTTP` service, Automatic start, restart-on-crash;
-- listens on `0.0.0.0:7443` with Basic auth `MHH06` / the configured password;
+- writes `C:\cvs-proxy\config.yaml` with Basic auth for both `MHH06` and
+  `mhh06` (matching the Linux Squid setup); the password is not in the service
+  command line;
+- restricts `config.yaml` and `credentials.txt` to Administrators and SYSTEM;
+- listens on `0.0.0.0:7443`;
 - opens Windows Firewall for TCP 7443;
-- tests `https://www.google.com/generate_204` locally (expects `204`).
+- tests both usernames against `https://www.google.com/generate_204` locally
+  (expects `204` each).
 
 The password is embedded in the service command line, so keep the RDP account
 and the panel secure. Re-running with a different `-Pass` rotates the proxy
