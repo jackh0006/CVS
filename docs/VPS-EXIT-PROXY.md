@@ -1,4 +1,4 @@
-# Build a CVS exit proxy on a VPS (SOCKS5 or HTTP CONNECT)
+# Build a CVS exit proxy on a VPS (Linux or Windows, SOCKS5 or HTTP CONNECT)
 
 This is the second hop of the CVS chain:
 
@@ -260,6 +260,76 @@ curl -s -o /dev/null -w '%{http_code}\n' \
 
 Squid does not cache (`cache deny all`) and strips `Via`/`X-Forwarded-For`, so it
 is an exit, not a public web cache.
+
+## 6b. Windows VPS: HTTP CONNECT with Gost (single binary)
+
+Use this when the VPS is Windows (RDP only, no SSH) or when you want an
+HTTP CONNECT exit without installing Squid. It is the same proxy behavior as
+the Squid setup: authenticated HTTP CONNECT on a custom TCP port.
+
+1. Sign in over RDP as an administrator.
+2. Open **Windows PowerShell** as Administrator.
+3. Run:
+
+```powershell
+New-Item -ItemType Directory -Force C:\cvs-proxy | Out-Null
+Invoke-WebRequest -UseBasicParsing `
+  -Uri https://raw.githubusercontent.com/jackh0006/CVS/main/scripts/windows-http-proxy.ps1 `
+  -OutFile C:\cvs-proxy\windows-http-proxy.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\cvs-proxy\windows-http-proxy.ps1
+```
+
+The script:
+
+- adds a Defender exclusion for `C:\cvs-proxy` **before** downloading, because
+  Defender can quarantine the unsigned Gost binary while it is being unzipped;
+- downloads Gost `3.3.3` (Windows amd64) from GitHub;
+- installs it as the `CVSHTTP` service, Automatic start, restart-on-crash;
+- listens on `0.0.0.0:7443` with Basic auth `MHH06` / the configured password;
+- opens Windows Firewall for TCP 7443;
+- tests `https://www.google.com/generate_204` locally (expects `204`).
+
+Change `$Port`, `$User`, and `$Pass` at the top of the script before running it
+if you want different values. The password is embedded in the service command
+line, so keep the RDP account and the panel secure.
+
+Verify from **outside** the VPS (this Linux host is fine):
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' \
+  --proxy http://<WINDOWS_VPS_IP>:7443 \
+  --proxy-user 'MHH06:<PASSWORD>' \
+  https://www.google.com/generate_204
+```
+
+- `204` = working.
+- `407` = reachable but the username/password is wrong (Gost auth is
+  case-sensitive; use the exact username).
+- `000` = Windows Firewall/provider firewall, or the service is stopped.
+
+Check the service and listener in PowerShell:
+
+```powershell
+Get-Service CVSHTTP | Format-Table Name,Status,StartType -AutoSize
+Get-NetTCPConnection -LocalPort 7443 -State Listen
+sc.exe qfailure CVSHTTP
+```
+
+Then add it in the panel exactly like any other HTTP CONNECT upstream
+(section 4): Host = the Windows public IP (or a DNS-only name), Port = `7443`,
+Username = `MHH06`, Password as configured, and enable
+**Use this proxy as the main exit** on the server.
+
+Notes:
+
+- Gost is a single binary; there is no Squid config file to edit.
+- Only the `CVSHTTP` service, `C:\cvs-proxy`, and the `CVS HTTP 7443` firewall
+  rule are changed.
+- If Defender still removes `gost.exe`, confirm
+  `(Get-MpPreference).ExclusionPath` contains `C:\cvs-proxy`, restore the file,
+  and re-run the script.
+- Re-running the script is safe: it stops/removes only `CVSHTTP`, then recreates
+  it. Other services are untouched.
 
 ## 7. Speed and stability
 
