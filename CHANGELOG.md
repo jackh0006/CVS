@@ -2,6 +2,24 @@
 
 All notable changes are documented here.
 
+## 1.16.2 — 2026-12-03
+
+### New: Squid auth repair script
+
+`scripts/repair-squid-auth.sh` fixes the case where Squid returns `407` even
+though `/etc/squid/passwd` and the helper look correct:
+
+- stops only Squid and its auth helpers, then kills whatever owns the port
+- creates the proxy system user
+- uses PAM (`basic_pam_auth`) first and an NCSA SHA-512 file as fallback
+- starts Squid, tests locally with `--noproxy '*' --proxy-user` (avoids the
+  shell's `no_proxy` and passwords with commas)
+- saves credentials to `/root/cvs-exit-proxy.txt`
+- prints the external test command and the panel values
+
+The installer also writes an SHA-512 NCSA hash and performs a full Squid
+stop/kill/start before testing. Docs and Guides include the repair command.
+
 ## 1.16.1 — 2026-12-03
 
 ### Fixed: exit-proxy installer diagnostics and port conflicts

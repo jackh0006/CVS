@@ -250,12 +250,13 @@ EOF
 else
   step "Creating HTTP CONNECT user"
   if is_dry; then
-    say "  + htpasswd -bc /etc/squid/passwd $PROXY_USER <password>"
+    say "  + write /etc/squid/passwd with an openssl SHA-512 hash"
   else
     if [[ -f /etc/squid/passwd ]]; then
       cp -a /etc/squid/passwd "/etc/squid/passwd.bak.$(date +%s)"
     fi
-    htpasswd -bc /etc/squid/passwd "$PROXY_USER" "$PROXY_PASS" >/dev/null
+    HASH="$(openssl passwd -6 "$PROXY_PASS")"
+    printf '%s:%s\n' "$PROXY_USER" "$HASH" > /etc/squid/passwd
     chown proxy:proxy /etc/squid/passwd
     chmod 640 /etc/squid/passwd
   fi
@@ -301,7 +302,12 @@ LimitNOFILE=65535
 EOF
     systemctl daemon-reload
     systemctl enable squid >/dev/null 2>&1 || true
-    if ! systemctl restart squid; then
+    systemctl stop squid >/dev/null 2>&1 || true
+    pkill -9 -f 'basic_ncsa_auth' >/dev/null 2>&1 || true
+    fuser -k "${PROXY_PORT}/tcp" >/dev/null 2>&1 || true
+    rm -f /run/squid.pid
+    systemctl reset-failed squid >/dev/null 2>&1 || true
+    if ! systemctl start squid; then
       systemctl status squid --no-pager -l || true
       journalctl -u squid --no-pager -n 60 || true
       squid -k parse -f /etc/squid/squid.conf || true
@@ -315,7 +321,7 @@ EOF
     }
   fi
   PROXY_TYPE_LABEL="HTTP CONNECT"
-  TEST_CMD=(curl -x "http://$PROXY_USER:$PROXY_PASS@127.0.0.1:$PROXY_PORT" -fsS -o /dev/null -w '%{http_code}' --max-time 15 "https://www.google.com/generate_204")
+  TEST_CMD=(curl --noproxy '*' --proxy "http://127.0.0.1:$PROXY_PORT" --proxy-user "$PROXY_USER:$PROXY_PASS" -fsS -o /dev/null -w '%{http_code}' --max-time 15 "https://www.google.com/generate_204")
 fi
 
 step "Opening the firewall"
@@ -348,7 +354,7 @@ fi
 
 step "Testing the proxy from this VPS"
 if is_dry; then
-  say "  + ${TEST_CMD[*]}  (expect 204)"
+  say "  + local proxy auth test (password hidden; expect 204)"
 else
   CODE="$("${TEST_CMD[@]}" 2>/dev/null || true)"
   if [[ "$CODE" == "204" ]]; then

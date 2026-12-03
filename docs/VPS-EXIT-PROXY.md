@@ -334,6 +334,44 @@ free -h
 | Website sees Cloudflare | Main exit not enabled | Check **Use this proxy as the main exit** in the server |
 | TLS handshake failure | Raw ProxyIP forced as main exit | Use SOCKS5/HTTP, or a real SNI relay |
 
+## 9b. If Squid returns 407 even though the password looks correct
+
+This happens when an old Squid auth helper still holds the old password, or
+when the NCSA helper/cache is stale. Use the repair script:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/jackh0006/CVS/main/scripts/repair-squid-auth.sh -o /root/repair-squid-auth.sh
+sudo bash /root/repair-squid-auth.sh --port 7443 --user MHH06
+```
+
+It stops **only Squid and its auth helpers**, kills whatever owns the port,
+creates the system user, tries PAM authentication, falls back to an NCSA
+SHA-512 password file only if PAM fails, starts Squid, tests locally with
+`--noproxy '*' --proxy-user`, and saves the credentials to
+`/root/cvs-exit-proxy.txt` (0600).
+
+If you want a completely clean port:
+
+```bash
+sudo bash /root/repair-squid-auth.sh --port 20443 --user MHH06
+```
+
+Then test from **outside the VPS** (not from the VPS itself):
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' \
+  --proxy http://<VPS_IP>:<PORT> \
+  --proxy-user '<USER>:<PASS>' \
+  https://www.google.com/generate_204
+```
+
+- `204` = working; update the panel.
+- `407` = auth still wrong; the repair script prints the helper/log output.
+- `000` = port blocked by the provider firewall or the service is not listening.
+
+The VPS testing its own public IP can return `000` because many providers do not
+support hairpin NAT. That is not a failure of the proxy.
+
 ## 10. Uninstall
 
 ```bash

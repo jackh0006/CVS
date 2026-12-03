@@ -2,7 +2,7 @@
 import { escapeHtml as esc } from './escape.js';
 import { df, nf, t } from './i18n.js';
 
-const VERSION = '1.16.1';
+const VERSION = '1.16.2';
 const BASE = location.pathname.replace(/\/index\.html$/, '').replace(/\/+$/, '');
 const root = document.getElementById('app');
 const app = {
@@ -1669,7 +1669,10 @@ curl -s --socks5-hostname 127.0.0.1:10808 https://api.ipify.org`;
 
       <div class="notice warn" style="margin-top:12px"><b>Honest limit:</b> SOCKS5/HTTP CONNECT between Cloudflare and the VPS is not TLS-encrypted. The destination HTTPS is end-to-end encrypted, but the proxy handshake and destination host are visible on that hop. Cloudflare already sees the destination. For 443-only maximum stealth, use a Raw ProxyIP SNI relay instead. CVS does not support SOCKS5-over-TLS or HTTP-over-TLS.</div>
       <div class="notice" style="margin-top:12px"><b>Never force a Cloudflare clean IP or a CF-only ProxyIP as the main exit.</b> It will break Google/GitHub with a TLS handshake error. Use a real SOCKS5/HTTP proxy or a real VPS SNI relay.</div>
-      <div class="notice" style="margin-top:12px"><b>Full copy of this guide:</b> <a href="https://github.com/jackh0006/CVS/blob/main/docs/VPS-EXIT-PROXY.md" target="_blank" rel="noreferrer">docs/VPS-EXIT-PROXY.md</a> · <b>Script:</b> <a href="https://github.com/jackh0006/CVS/blob/main/scripts/setup-exit-proxy.sh" target="_blank" rel="noreferrer">scripts/setup-exit-proxy.sh</a></div>
+      <div class="notice warn" style="margin-top:12px"><b>If Squid returns 407 even though the password looks correct:</b> use the repair script. It stops only Squid, kills the old auth helper, uses PAM (NCSA fallback), starts fresh, and tests with <span class="mono">--noproxy '*' --proxy-user</span>.</div>
+      ${codeBlock('guide-vps-repair', `curl -fsSL https://raw.githubusercontent.com/jackh0006/CVS/main/scripts/repair-squid-auth.sh -o /root/repair-squid-auth.sh
+sudo bash /root/repair-squid-auth.sh --port 7443 --user MHH06`)}
+      <div class="notice" style="margin-top:12px"><b>Full copy of this guide:</b> <a href="https://github.com/jackh0006/CVS/blob/main/docs/VPS-EXIT-PROXY.md" target="_blank" rel="noreferrer">docs/VPS-EXIT-PROXY.md</a> · <b>Installer:</b> <a href="https://github.com/jackh0006/CVS/blob/main/scripts/setup-exit-proxy.sh" target="_blank" rel="noreferrer">scripts/setup-exit-proxy.sh</a> · <b>Repair:</b> <a href="https://github.com/jackh0006/CVS/blob/main/scripts/repair-squid-auth.sh" target="_blank" rel="noreferrer">scripts/repair-squid-auth.sh</a></div>
     </div>`;
 }
 
