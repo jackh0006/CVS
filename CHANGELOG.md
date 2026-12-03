@@ -9,6 +9,8 @@ All notable changes are documented here.
 `scripts/windows-http-proxy.ps1` installs Gost as the `CVSHTTP` Windows service
 on TCP 7443 with HTTP CONNECT and Basic auth, opens Windows Firewall, adds a
 Defender exclusion for `C:\cvs-proxy`, restarts on crash, and tests locally.
+A generated `config.yaml` accepts both `MHH06` and `mhh06`, matching Squid’s
+case handling; the password is kept out of the service command line.
 It is the Windows counterpart of the Squid setup and needs only RDP (no SSH).
 It generates a strong password when `-Pass` is omitted, writes it to
 `C:\cvs-proxy\credentials.txt`, and never stores a password in the repository.
@@ -16,7 +18,7 @@ It generates a strong password when `-Pass` is omitted, writes it to
 ### Verified on the real Windows VPS
 
 - External Google `204`, GitHub `200`, exit IP `136.148.77.245`.
-- Wrong or missing credentials return `407`.
+- Both `MHH06` and `mhh06` return `204`; wrong or missing credentials `407`.
 - Plain HTTP through the proxy returns `200`.
 - Service is Automatic and running; the listener is `0.0.0.0:7443`.
 - The panel has a **Windows HTTP** upstream. It was verified as the main exit
