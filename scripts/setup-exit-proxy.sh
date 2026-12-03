@@ -145,8 +145,12 @@ is_dry || need_root
 # Stop our own previous instance before checking the port, but never stop an
 # unrelated service. A busy port is the most common reason Squid/Dante fails.
 if ! is_dry; then
-  systemctl stop squid >/dev/null 2>&1 || true
-  systemctl stop danted >/dev/null 2>&1 || true
+  # Stop only the service we are about to replace; leave the other proxy alone.
+  if [[ "$PROXY_TYPE" == "socks5" ]]; then
+    systemctl stop danted >/dev/null 2>&1 || true
+  else
+    systemctl stop squid >/dev/null 2>&1 || true
+  fi
   if ss -ltn 2>/dev/null | awk '{print $4}' | grep -Eq "[:.]$PROXY_PORT$"; then
     say "Port $PROXY_PORT is already in use:"
     ss -ltnp 2>/dev/null | grep ":$PROXY_PORT " || true
