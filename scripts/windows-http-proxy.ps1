@@ -22,6 +22,7 @@ $ProgressPreference = 'SilentlyContinue'
 $Dir = 'C:\cvs-proxy'
 $Exe = Join-Path $Dir 'gost.exe'
 $Zip = Join-Path $Dir 'gost.zip'
+$Config = Join-Path $Dir 'config.yaml'
 $Url = 'https://github.com/go-gost/gost/releases/download/v3.3.3/gost_3.3.3_windows_amd64.zip'
 $Service = 'CVSHTTP'
 
@@ -34,9 +35,10 @@ if (-not $Pass) {
 if ($Pass.Length -lt 12 -or $Pass.Length -gt 128 -or $Pass -match '[\r\n]') {
     throw 'Pass must be 12-128 characters on one line.'
 }
-if ($Pass -match '[@:/?#%]') {
-    throw 'Pass must not contain @ : / ? # or % (they break the proxy URL).'
+if ($Pass -notmatch '^[A-Za-z0-9._,-]+$') {
+    throw 'Pass may contain only letters, digits, dot, comma, underscore and hyphen.'
 }
+$LowerUser = $User.ToLowerInvariant()
 
 Write-Host '== CVS Windows HTTP proxy ==' -ForegroundColor Cyan
 New-Item -ItemType Directory -Force -Path $Dir | Out-Null
@@ -87,7 +89,34 @@ if (-not (Test-Path $Exe)) {
 }
 if (-not (Test-Path $Exe)) { throw 'gost.exe was not extracted' }
 
-$binPath = "`"$Exe`" -L http://${User}:${Pass}@:${Port}"
+# A small YAML config gives Gost an authenticator with both the exact and the
+# lowercase username, matching the Linux Squid setup. It also keeps the
+# password out of the service command line.
+$yaml = @"
+services:
+- name: service-0
+  addr: ":$Port"
+  handler:
+    type: http
+    authers:
+    - auther-0
+  listener:
+    type: tcp
+authers:
+- name: auther-0
+  auths:
+  - username: $User
+    password: $Pass
+"@
+if ($LowerUser -ne $User) {
+    $yaml += "`n  - username: $LowerUser`n    password: $Pass`n"
+}
+Set-Content -Path $Config -Value $yaml -Encoding ASCII
+try {
+    icacls $Config /inheritance:r /grant:r 'BUILTIN\Administrators:F' 'NT AUTHORITY\SYSTEM:F' | Out-Null
+} catch {}
+
+$binPath = "`"$Exe`" -C `"$Config`""
 Write-Host 'Creating service...'
 New-Service -Name $Service -BinaryPathName $binPath -StartupType Automatic -Description 'CVS HTTP CONNECT exit proxy' | Out-Null
 sc.exe config $Service start= auto | Out-Null
@@ -110,14 +139,19 @@ Write-Host 'Listener:'
 Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Format-Table LocalAddress, LocalPort, State, OwningProcess -AutoSize
 
 Write-Host 'Local HTTP CONNECT test (expect 204):'
-curl.exe --noproxy "*" -s -o NUL -w "LOCAL_HTTP=%{http_code}`n" --proxy "http://127.0.0.1:$Port" --proxy-user "${User}:${Pass}" "https://www.google.com/generate_204"
+$testUsers = @($User)
+if ($LowerUser -ne $User) { $testUsers += $LowerUser }
+foreach ($testUser in $testUsers) {
+    curl.exe --noproxy "*" -s -o NUL -w "LOCAL_HTTP[$testUser]=%{http_code}`n" --proxy "http://127.0.0.1:$Port" --proxy-user "${testUser}:${Pass}" "https://www.google.com/generate_204"
+}
+$userList = $testUsers -join ', '
 
 $credFile = Join-Path $Dir 'credentials.txt'
 @(
     'CVS Windows HTTP CONNECT proxy',
     "Host: <this VPS public IP or DNS-only domain>",
     "Port: $Port",
-    "Username: $User",
+    "Username: $userList",
     "Password: $Pass",
     "Service: $Service",
     "Installed: $(Get-Date -Format o)"
@@ -134,7 +168,7 @@ Write-Host 'Use in CVS panel:' -ForegroundColor Green
 Write-Host "  Network -> ProxyIP fallbacks -> HTTP CONNECT"
 Write-Host "  Host = <this VPS public IP or DNS-only domain>"
 Write-Host "  Port = $Port"
-Write-Host "  Username = $User (Basic auth is case-sensitive)"
+Write-Host "  Username = $userList (both cases accepted)"
 Write-Host "  Password = $Pass"
 Write-Host "Then test from outside with:"
 Write-Host "  curl --proxy http://<VPS_IP>:${Port} --proxy-user '${User}:${Pass}' https://www.google.com/generate_204"
