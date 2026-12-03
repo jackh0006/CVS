@@ -2,7 +2,7 @@
 import { escapeHtml as esc } from './escape.js';
 import { df, nf, t } from './i18n.js';
 
-const VERSION = '1.14.0';
+const VERSION = '1.14.1';
 const BASE = location.pathname.replace(/\/index\.html$/, '').replace(/\/+$/, '');
 const root = document.getElementById('app');
 const app = {
@@ -177,7 +177,7 @@ function blankNode() {
     name: 'New node',
     enabled: true,
     protocol: 'vless',
-    address: { mode: 'workersdev', value: '', port: 443 },
+    address: { mode: 'workersdev', value: '', values: [], port: 443 },
     transport: { type: 'ws', path: `/api/${suffix}`, earlyData: S.settings.defaultEarlyData || 2048 },
     security: {
       tls: true,
@@ -568,6 +568,7 @@ function renderNodeEditor() {
   const S = app.S;
   const edge = S.settings.edgeHost || '';
   const ips = [...new Set(S.ipPools.flatMap((p) => p.addresses))];
+  const selectedIps = n.address.values?.length ? n.address.values : (n.address.value ? [n.address.value] : []);
   const upstreams = S.upstreams.map((u) => option(u.id, `${u.name} — ${u.host}:${u.port} (${u.type})`, n.upstreamId)).join('');
 
   return `
@@ -609,6 +610,18 @@ function renderNodeEditor() {
             </select>
             <span class="help">${ips.length ? 'Fills the address above.' : 'No IPs saved yet. Add some under IPs & proxies.'}</span>
           </label>
+
+          <div class="field full"><span>Cloudflare IPs in this config</span>
+            <div class="btn-row" style="margin-bottom:8px">
+              <button type="button" class="btn small" data-action="node-ips-all">${icon('check', 14)} Select all</button>
+              <button type="button" class="btn small" data-action="node-ips-none">Clear</button>
+              <span class="help">${ips.length} saved · up to 128 per config</span>
+            </div>
+            <div class="matrix-picks">
+              ${ips.map((ip) => `<label class="check"><input type="checkbox" name="nodeIp" value="${esc(ip)}" ${selectedIps.includes(ip) ? 'checked' : ''}><span class="mono">${esc(ip)}</span></label>`).join('') || '<div class="notice">No saved IPs yet. Add them under IPs &amp; proxies, or leave Automatic.</div>'}
+            </div>
+            <span class="help">Checked IPs become separate outbounds in this server's Best Ping profile; every one uses the same path and UUID. Leave empty for Automatic/domain nodes to race every saved IP.</span>
+          </div>
 
           <label class="field"><span>Port</span><input type="number" name="port" value="${n.address.port}" min="1" max="65535"><span class="help">Keep 443 unless your network blocks it.</span></label>
 
@@ -1431,7 +1444,8 @@ function parseNodeForm(form) {
   const existing = app.S.nodes.find((n) => n.id === id) || blankNode();
   const port = Number(fd.get('port'));
   const mode = String(fd.get('addressMode') || 'workersdev');
-  const addressValue = String(fd.get('addressValue') || fd.get('ipPick') || '').trim();
+  const selectedIps = [...new Set(fd.getAll('nodeIp').map((value) => String(value).trim()).filter(Boolean))];
+  const addressValue = String(fd.get('addressValue') || fd.get('ipPick') || '').trim() || ((mode === 'ip' || mode === 'cfip') ? (selectedIps[0] || '') : '');
 
   let sni = String(fd.get('sni') || '').trim();
   let host = String(fd.get('host') || '').trim();
@@ -1467,6 +1481,7 @@ function parseNodeForm(form) {
     address: {
       mode,
       value: addressValue,
+      values: selectedIps,
       port: Number.isFinite(port) ? port : 443
     },
     transport: {
@@ -1857,6 +1872,11 @@ async function handleAction(action, el) {
     const boxes = [...document.querySelectorAll('input[name="cfIp"]')];
     const all = boxes.length > 0 && boxes.every((box) => box.checked);
     boxes.forEach((box) => { box.checked = !all; });
+    return;
+  }
+  if (action === 'node-ips-all' || action === 'node-ips-none') {
+    const checked = action === 'node-ips-all';
+    document.querySelectorAll('input[name="nodeIp"]').forEach((box) => { box.checked = checked; });
     return;
   }
   if (action === 'menu-close') { app.menuOpen = false; render(); return; }

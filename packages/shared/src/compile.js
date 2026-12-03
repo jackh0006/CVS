@@ -34,7 +34,7 @@ export function resolveAddress(node, state) {
   if (node.address.mode === 'workersdev') {
     return (node.address.value || state?.settings?.customCdn || state?.settings?.edgeHost || '').trim();
   }
-  return String(node.address.value || '').trim();
+  return String(node.address.value || (node.address.values || [])[0] || '').trim();
 }
 
 export function resolveSni(node, state) {
@@ -553,7 +553,7 @@ export function buildXrayConfig(nodes, state) {
  * may use: the Worker/domain address, every saved clean IP, and the configured
  * ports. Names stay unique so each entry is selectable.
  */
-export function variantNodes(state, limit = 24) {
+export function variantNodes(state, limit = 256) {
   const settings = state.settings || {};
   const ports = (settings.clientPorts || [443]).slice(0, 8);
   const cleanIps = [...new Set((state.ipPools || []).flatMap((pool) => pool.addresses || []))];
@@ -581,16 +581,26 @@ export function variantNodes(state, limit = 24) {
       if (!base && !node.address.value) continue;
       push({ ...node, address: { ...node.address, port }, security: { ...node.security }, name: `${node.name} · ${baseLabel} · ${port}` });
     }
-    for (const ip of cleanIps) {
+    // An explicit selection limits this node to those IPs. Otherwise an
+    // automatic/domain node races every saved clean IP; an IP-mode node uses
+    // its own address so matrix nodes do not expand into every other IP.
+    const nodeIps = (node.address.values || []).length
+      ? node.address.values
+      : (node.address.mode === 'cfip' || node.address.mode === 'ip')
+        ? (node.address.value ? [node.address.value] : [])
+        : cleanIps;
+    for (const ip of nodeIps) {
       const v6 = String(ip).includes(':');
       if (settings.ipVersion === 'v4' && v6) continue;
       if (settings.ipVersion === 'v6' && !v6) continue;
       for (const port of ports) {
         if (node.security.tls && HTTP_PORTS.includes(port)) continue;
         if (!node.security.tls && TLS_PORTS.includes(port)) continue;
+        // The base loop already emitted this exact address/port.
+        if (ip === base && port === node.address.port) continue;
         push({
           ...node,
-          address: { mode: 'cfip', value: ip, port },
+          address: { ...node.address, mode: 'cfip', value: ip, values: [...node.address.values], port },
           // The clean IP is only the connect address; SNI/Host stay the Worker.
           security: { ...node.security, sni: fallbackSni, host: node.security.host || fallbackSni },
           name: `${node.name} · ${ip} · ${port}`

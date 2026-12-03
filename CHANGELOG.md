@@ -2,6 +2,20 @@
 
 All notable changes are documented here.
 
+## 1.14.1 — 2026-12-03
+
+### Added: choose many Cloudflare IPs inside the server editor
+
+The **Where should V2rayNG connect?** area now has a **Cloudflare IPs in this
+config** picker with **Select all** and **Clear**. Checked IPs are stored on the
+server (`address.values`) and emitted as separate outbounds in that server's
+Best Ping profile, all sharing the same path and UUID. Empty means Automatic /
+domain nodes keep racing every saved clean IP; IP-mode servers use their own
+address unless you select more.
+
+The per-config variant limit is 128 selected IPs; the total generated variants
+are capped at 256.
+
 ## 1.14.0 — 2026-12-03
 
 ### New: Donate page

@@ -97,7 +97,7 @@ Then, in the panel:
 
 ### What you get
 
-- **Many configs from one setup:** Worker address, every saved clean IP, each port you enable, IPv4/IPv6, VLESS and Trojan, Best Ping and chain variants — all in one Xray JSON array with `remarks`.
+- **Many configs from one setup:** Worker address, every saved clean IP or a checked subset per server, each port you enable, IPv4/IPv6, VLESS and Trojan, Best Ping and chain variants — all in one Xray JSON array with `remarks`.
 - **Routing and DNS** inside every profile: domestic bypass (Iran/China/Russia), LAN direct, ad/malware/phishing/adult/miner/QUIC blocking, sanction bypass through an anti-sanction DoH, custom rules, optional local DNS for bypass domains.
 - **DPI resistance:** TLS fragment profiles (Low→Severe/Custom), direct “worker-less” configs that survive a blocked workers.dev, extra TLS/HTTP ports, ECH, uTLS fingerprints, camouflage reverse proxy.
 - **DNS that works:** the edge answers UDP/53 through DoH with a subrequest budget; profiles resolve DNS in the core over non-Cloudflare resolvers (8.8.8.8 / 9.9.9.9).

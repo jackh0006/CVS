@@ -32,6 +32,7 @@ export const LIMITS = {
   coverHtml: 256 * 1024,
   notFoundHtml: 64 * 1024,
   addresses: 256,
+  nodeIps: 128,
   destPorts: 64,
   blockPorts: 64,
   nodeIds: 256,
@@ -243,6 +244,9 @@ export function normalizeNode(node) {
     address: {
       mode: ADDRESS_MODES.includes(address.mode) ? address.mode : 'workersdev',
       value: typeof address.value === 'string' ? address.value.trim() : '',
+      values: Array.isArray(address.values)
+        ? uniqueStrings(address.values.map((x) => (typeof x === 'string' ? x.trim() : '')).filter(Boolean), LIMITS.nodeIps)
+        : [],
       port: Number.isInteger(port) && port > 0 && port < 65536 ? port : 443
     },
     transport: {
@@ -776,14 +780,21 @@ export function validateState(input, env = {}) {
       err(errors, where, `Port ${port} is a TLS port; enable TLS or use an HTTP port.`);
     }
 
+    const primaryAddress = node.address.value || (node.address.values || [])[0] || '';
+    for (const selected of node.address.values || []) {
+      if (!isIpLiteral(selected)) err(errors, where, `Selected Cloudflare IP is not an IP address: ${selected}`);
+      else if (!isCfIp(selected)) {
+        warnings.push(`${node.name}: ${selected} is not in Cloudflare's published ranges, so it only works if it is a clean-IP front that forwards port 443 to Cloudflare.`);
+      }
+    }
     if (node.address.mode === 'domain') {
       if (!isValidHostname(node.address.value)) err(errors, where, 'A custom-domain node needs a valid domain in address.value.');
     } else if (node.address.mode === 'workersdev') {
       if (node.address.value && !isValidHostname(node.address.value)) err(errors, where, 'workers.dev address must be a valid hostname or empty (uses edge host).');
-    } else if (!isIpLiteral(node.address.value)) {
+    } else if (!isIpLiteral(primaryAddress)) {
       err(errors, where, 'IP address modes need a literal IPv4 or IPv6 address.');
-    } else if (!isCfIp(node.address.value)) {
-      warnings.push(`${node.name}: ${node.address.value} is not in Cloudflare's published ranges, so it only works if it is a clean-IP or ProxyIP front that forwards port 443 to Cloudflare. If the client cannot connect, switch to "Automatic" (the workers.dev host) or a real Cloudflare IP.`);
+    } else if (!isCfIp(primaryAddress)) {
+      warnings.push(`${node.name}: ${primaryAddress} is not in Cloudflare's published ranges, so it only works if it is a clean-IP or ProxyIP front that forwards port 443 to Cloudflare. If the client cannot connect, switch to "Automatic" (the workers.dev host) or a real Cloudflare IP.`);
     }
 
     const defaultSni = node.address.mode === 'domain'

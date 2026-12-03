@@ -295,3 +295,23 @@ test('sing-box keeps early data on the transport, not in the path', () => {
   assert.equal(outbound.transport.max_early_data, 2048);
   assert.equal(outbound.transport.early_data_header_name, 'Sec-WebSocket-Protocol');
 });
+
+test('a server can carry a selected set of Cloudflare IPs in one config', () => {
+  const state = stateWith();
+  state.ipPools = [{ id: 'pool', name: 'Clean', tag: '', addresses: ['104.16.1.1', '104.16.2.2', '104.16.3.3'] }];
+  const node = state.nodes[0];
+  delete node.address.values;
+  node.address = { mode: 'cfip', value: '104.16.1.1', values: ['104.16.1.1', '104.16.2.2', '104.16.3.3'], port: 443 };
+  const variants = variantNodes(state).filter((item) => item.id === node.id);
+  assert.deepEqual([...new Set(variants.map((item) => item.address.value))].sort(), ['104.16.1.1', '104.16.2.2', '104.16.3.3']);
+  assert.equal(variants.length, 3, 'the base address is not duplicated');
+
+  const config = JSON.parse(buildXrayConfig(nodesFromVariants(variants), state));
+  const addresses = config.outbounds.filter((item) => item.protocol === 'vless').map((item) => item.settings.vnext[0].address);
+  assert.deepEqual([...new Set(addresses)].sort(), ['104.16.1.1', '104.16.2.2', '104.16.3.3']);
+  assert.equal(new Set(config.outbounds.filter((item) => item.protocol === 'vless').map((item) => item.streamSettings.wsSettings.path)).size, 1);
+});
+
+function nodesFromVariants(variants) {
+  return variants;
+}
