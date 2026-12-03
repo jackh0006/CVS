@@ -10,6 +10,8 @@ All notable changes are documented here.
 on TCP 7443 with HTTP CONNECT and Basic auth, opens Windows Firewall, adds a
 Defender exclusion for `C:\cvs-proxy`, restarts on crash, and tests locally.
 It is the Windows counterpart of the Squid setup and needs only RDP (no SSH).
+It generates a strong password when `-Pass` is omitted, writes it to
+`C:\cvs-proxy\credentials.txt`, and never stores a password in the repository.
 
 ### Verified on the real Windows VPS
 
@@ -17,9 +19,10 @@ It is the Windows counterpart of the Squid setup and needs only RDP (no SSH).
 - Wrong or missing credentials return `407`.
 - Plain HTTP through the proxy returns `200`.
 - Service is Automatic and running; the listener is `0.0.0.0:7443`.
-- The panel has a **Windows HTTP** upstream and the node’s main exit was
-  verified end-to-end through the Cloudflare edge (client exit IP changed from
-  the Linux VPS to the Windows VPS).
+- The panel has a **Windows HTTP** upstream. It was verified as the main exit
+  end-to-end through the Cloudflare edge (client exit IP `136.148.77.245`), then
+  the node was returned to the Linux VPS because Cloudflare’s TCP connect was
+  faster (9 ms vs 87 ms). Switching is one click in **Servers → Edit**.
 
 ## 1.16.4 — 2026-12-03
 
