@@ -104,14 +104,13 @@ sessions  Total Upload:   9.31 KiB / gzip:  2.75 KiB
 ```
 index.html           470 B gzip
 styles.css         7.3 KiB gzip
-app.js            32.6 KiB gzip
-escape.js           479 B gzip
+app.js            33.5 KiB gzip
+escape.js           503 B gzip
 i18n.js           1.9 KiB gzip
-theme.js            458 B gzip
-i18n/fa.json      1.4 KiB gzip
+theme.js            440 B gzip
 vendor/qrcode.js 11.8 KiB gzip
 favicon.svg        311 B gzip
-TOTAL            55.5 KiB gzip   (budget 350 KiB)
+TOTAL            55.8 KiB gzip   (budget 350 KiB)
 ```
 
 No external fonts, scripts, styles or images. Everything is served from the
@@ -151,8 +150,7 @@ $ CVS_PANEL_URL=… CVS_PANEL_PASSWORD=… node scripts/ui-check.mjs
 UI check: no console errors, no CSP violations, no overflow, contrast and targets OK
 ```
 
-- 9 views × 2 viewports, login, theme switch, language switch (en ⇄ fa, `dir=rtl`),
-  command palette.
+- 10 views × 2 viewports, login, theme switch, command palette.
 - 27 screenshots in [`docs/screens/`](screens/).
 - 0 console errors, 0 unhandled rejections, 0 CSP violations, 0 API responses
   ≥ 400, no horizontal overflow, contrast ≥ WCAG AA, touch targets ≥ 44 px on

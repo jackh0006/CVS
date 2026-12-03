@@ -747,9 +747,6 @@ export default {
       // Must be cacheable but small; it is requested on every navigation.
       return serveAsset(env, request, '/theme.js', 'text/javascript; charset=utf-8', false, 'public, max-age=300');
     }
-    if (rest === '/i18n/fa.json' || rest === '/i18n/en.json') {
-      return serveAsset(env, request, rest, 'application/json; charset=utf-8', false, 'public, max-age=3600');
-    }
     if (rest === '/ui' && env.UI_GUIDE === '1') {
       return serveAsset(env, request, '/ui.html', 'text/html; charset=utf-8', true);
     }

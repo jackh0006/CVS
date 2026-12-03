@@ -55,8 +55,7 @@ generated Wrangler files (also `0600`). The password is only saved if you pass
    - **Clash** for Mihomo / Clash Verge Rev / FlClash / Stash,
    - **base64 / single link** for anything else.
 4. Import, connect, open `https://www.google.com` in an incognito tab.
-5. Optional: **Setup → Appearance** for theme, language (English/Persian) and an
-   effects level for slower phones.
+5. Optional: **Setup → Appearance** for theme and an effects level for slower phones.
 
 ## 5. Update
 

@@ -2,6 +2,37 @@
 
 All notable changes are documented here.
 
+## 1.14.0 — 2026-12-03
+
+### New: Donate page
+
+The panel now has a Donate page with all of the builder's crypto wallets,
+copy buttons, a copy-all action, the builder credit, and the contact email.
+The same list is in `DONATIONS.md`. Only the matching asset on the matching
+network should be sent.
+
+### Changed: English only
+
+The Persian translation, the language switch, RTL bootstrapping and the
+`i18n/fa.json` asset were removed. The panel is English only; the UI gate and
+tests now fail if a Persian/RTL translation is added back. Documentation and the
+visual check script were updated to match.
+
+### Fixed: an IP list was created behind your back
+
+Saving a server with a custom Cloudflare IP used to create or append to a list
+named “My Cloudflare IPs”. That automatic write is gone. The IP list form now
+has an explicit “Add to” selector: choose an existing list to append, or choose
+“Create a new list” and name it. No list is created when you save a server.
+
+### Improved: many Cloudflare IPs in one setup
+
+- The server matrix de-duplicates IPs across lists, has a **Select all IPs**
+  action, and raises the per-run limit from 32 to 128 servers.
+- The matrix text now explains that the generated **Best Ping** profile carries
+  every generated server, so one import can race all of the IPs.
+- The IP form accepts up to 256 addresses per list.
+
 ## 1.13.3 — 2026-12-03
 
 ### Fixed: deleting a server left live tunnels running

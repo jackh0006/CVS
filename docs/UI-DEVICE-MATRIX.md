@@ -14,14 +14,13 @@ unlabelled controls, small touch targets or low-contrast text.
 
 | Check | Result |
 |---|---|
-| Every view renders (title + content) | 9/9 views at 360×740 and 1366×768 |
+| Every view renders (title + content) | 10/10 views at 360×740 and 1366×768 |
 | Console errors / unhandled rejections | 0 |
 | CSP violations | 0 |
 | Horizontal overflow | none |
 | Text contrast (WCAG AA 4.5:1, 3:1 large) | pass (gradient-filled elements excluded: not measurable) |
 | Touch targets ≥ 44 px on mobile | pass |
 | Buttons/links without an accessible name | 0 |
-| Language switch (en ⇄ fa) and `dir=rtl` | pass |
 | Theme switch (dark ⇄ light) | pass |
 | Command palette (Ctrl/Cmd+K, arrows, Enter, Esc) | pass |
 | Panel API responses ≥ 400 during the run | 0 |
@@ -46,11 +45,8 @@ Open the panel on each device and check:
 ### 2. Modern phone (Android 13+/iOS 16+)
 
 1. Dark and light themes: check the sidebar/drawer, badges and the QR page.
-2. Switch to Persian: the whole layout must mirror (sidebar on the right, tab bar
-   order reversed, arrows flipped). Numbers should render as Persian digits in
-   counts and dates.
-3. Add a server, open its link page, rotate the QR and copy both links.
-4. Pull the network down mid-save: a red "connection lost" banner appears and
+2. Add a server, open its link page, rotate the QR and copy both links.
+3. Pull the network down mid-save: a red "connection lost" banner appears and
    the form keeps its values.
 
 ### 3. Desktop Chrome / Firefox / Safari
@@ -67,12 +63,10 @@ Open the panel on each device and check:
 
 - **No bundled web fonts.** The system stack is used (Noto on Android, SF on
   iOS/macOS). This keeps the panel at zero external requests and ~0 KB of font
-  payload. Persian renders with the system Arabic font; if a device ships none,
-  text falls back to the default sans.
+  payload. The interface is English only.
 - **Lighthouse and axe-core were not run**: neither is installed on the build
   machine and no package could be fetched. The CDP audit covers the same
   accessibility risks that matter here (contrast, names, target size, overflow);
   run Lighthouse yourself if you want the score.
-- Screenshots were captured from headless Chrome 157 on Linux. Persian shaping
-  depends on installed fonts, so glyph rendering can differ slightly from a
-  phone.
+- Screenshots were captured from headless Chrome 157 on Linux and may differ
+  slightly from a phone due to installed fonts.

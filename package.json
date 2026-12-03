@@ -1,6 +1,6 @@
 {
   "name": "cvs",
-  "version": "1.13.3",
+  "version": "1.14.0",
   "private": true,
   "type": "module",
   "description": "CVS \u2014 a private VLESS-over-Cloudflare-Workers relay with a secure control panel and a one-command installer.",
@@ -36,6 +36,6 @@
   "bugs": {
     "url": "https://github.com/jackh0006/CVS/issues"
   },
-  "author": "jackh0006",
+  "author": "Jack Hudson <jackh109867@gmail.com> (https://github.com/jackh0006)",
   "license": "MIT"
 }

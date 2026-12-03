@@ -8,12 +8,12 @@
  *  - an inline event handler (onclick= …) appears in any panel file,
  *  - a class used by the SPA is not defined in styles.css,
  *  - index.html loads an inline script or an external origin,
- *  - a translation key exists in English but not in Persian.
+ *  - the panel ships a Persian/RTL translation again (English only).
  *
  * Run: node scripts/check-ui.mjs
  */
 
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -63,12 +63,11 @@ if (/<script(?![^>]*\bsrc=)[^>]*>[\s\S]*?\S[\s\S]*?<\/script>/.test(html)) {
 }
 if (/(src|href)="https?:\/\//.test(html)) problems.push('index.html: remote asset');
 
-/* ---------- 5. translation parity --------------------------------------- */
+/* ---------- 5. English only --------------------------------------------- */
 const en = read('apps/panel/public/i18n.js');
 const enKeys = new Set([...en.matchAll(/'([a-z]+\.[a-zA-Z0-9_.]+)'\s*:/g)].map((match) => match[1]));
-const fa = JSON.parse(read('apps/panel/public/i18n/fa.json'));
-for (const key of enKeys) if (!(key in fa)) problems.push(`i18n: "${key}" missing from fa.json`);
-for (const key of Object.keys(fa)) if (!enKeys.has(key)) problems.push(`i18n: "${key}" is not an English key`);
+if (existsSync(join(ROOT, 'apps/panel/public/i18n/fa.json'))) problems.push('i18n: fa.json is still present; the panel is English only');
+if (/\bfa\b|rtl|Persian|فارسی/.test(en)) problems.push('i18n: Persian/RTL code is still present');
 
 /* ---------- report ------------------------------------------------------- */
 if (problems.length) {
@@ -76,4 +75,4 @@ if (problems.length) {
   for (const problem of problems) console.error(`  - ${problem}`);
   process.exit(1);
 }
-console.log(`UI check OK: ${used.size} classes, ${enKeys.size} translation keys, no remote assets`);
+console.log(`UI check OK: ${used.size} classes, ${enKeys.size} English keys, no remote assets`);

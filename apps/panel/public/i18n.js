@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: MIT
 /**
- * Tiny i18n layer. English lives in this file (so the default never needs a
- * network round trip); other languages are static JSON files fetched once.
- *
- * t(key, vars?) returns the translated string or the English fallback.
+ * Tiny i18n layer. CVS ships English only; the t() indirection stays so a
+ * translation can be added later without touching every view.
  */
 
 const EN = {
@@ -17,6 +15,7 @@ const EN = {
   'nav.setup': 'Setup',
   'nav.sessions': 'Sessions',
   'nav.history': 'History',
+  'nav.donate': 'Donate',
   'nav.faq': 'FAQ',
   'common.save': 'Save',
   'common.publish': 'Publish',
@@ -35,7 +34,6 @@ const EN = {
   'common.export': 'Export',
   'common.reset': 'Reset',
   'common.search': 'Search',
-  'common.language': 'Language',
   'common.theme': 'Theme',
   'common.effects': 'Effects',
   'common.effects.full': 'Full',
@@ -80,6 +78,13 @@ const EN = {
   'network.title': 'Network',
   'sessions.title': 'Sessions',
   'audit.title': 'History',
+  'donate.title': 'Donate',
+  'donate.lead': 'CVS is free, open source, and runs on Cloudflare\'s free plan. Donations pay for servers, testing devices, and maintenance.',
+  'donate.note': 'Donations are optional. Only send the matching asset on the matching network — a wrong network can permanently lose the funds.',
+  'donate.copyAll': 'Copy all addresses',
+  'donate.builder': 'Builder',
+  'donate.builtBy': 'Built and maintained by jackh0006.',
+  'donate.contact': 'Security reports, bugs, or questions: jackh109867@gmail.com',
   'faq.title': 'FAQ',
   'palette.placeholder': 'Jump to a page or run an action…',
   'palette.hint': 'Ctrl K',
@@ -89,45 +94,25 @@ const EN = {
 };
 
 const dictionaries = { en: EN };
-let current = 'en';
 let active = EN;
 
 export function languages() {
-  return [
-    { code: 'en', label: 'English', dir: 'ltr' },
-    { code: 'fa', label: 'فارسی', dir: 'rtl' }
-  ];
+  return [{ code: 'en', label: 'English', dir: 'ltr' }];
 }
 
 export function language() {
-  return current;
+  return 'en';
 }
 
-export function direction(lang = current) {
-  return lang === 'fa' ? 'rtl' : 'ltr';
+export function direction() {
+  return 'ltr';
 }
 
-/** Load a language file once. Missing file or offline keeps English. */
-export async function setLanguage(lang) {
-  const code = lang === 'fa' ? 'fa' : 'en';
-  current = code;
-  if (dictionaries[code]) {
-    active = dictionaries[code];
-  } else {
-    try {
-      const response = await fetch(`./i18n/${code}.json`, { headers: { accept: 'application/json' } });
-      if (response.ok) {
-        dictionaries[code] = { ...EN, ...(await response.json()) };
-        active = dictionaries[code];
-      } else {
-        active = EN;
-      }
-    } catch {
-      active = EN;
-    }
-  }
-  document.documentElement.lang = code;
-  document.documentElement.dir = direction(code);
+/** Kept for callers that awaited the old loader; English is always ready. */
+export async function setLanguage() {
+  active = EN;
+  document.documentElement.lang = 'en';
+  document.documentElement.dir = 'ltr';
   return active;
 }
 
@@ -141,10 +126,10 @@ export function t(key, vars) {
   return interpolate(value, vars);
 }
 
-/** Locale-aware number formatting (Persian digits when the UI is Persian). */
+/** Locale-aware number formatting. */
 export function nf(value, options = {}) {
   try {
-    return new Intl.NumberFormat(current === 'fa' ? 'fa-IR' : undefined, options).format(Number(value) || 0);
+    return new Intl.NumberFormat(undefined, options).format(Number(value) || 0);
   } catch {
     return String(value);
   }
@@ -155,7 +140,7 @@ export function df(value, options = { dateStyle: 'medium', timeStyle: 'short' })
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return String(value);
   try {
-    return new Intl.DateTimeFormat(current === 'fa' ? 'fa-IR' : undefined, options).format(date);
+    return new Intl.DateTimeFormat(undefined, options).format(date);
   } catch {
     return date.toLocaleString();
   }

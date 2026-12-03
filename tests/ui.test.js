@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 
 const text = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
@@ -24,16 +24,17 @@ test('theme bootstrap applies saved preferences before paint', () => {
   assert.match(theme, /cvs-ui/);
   assert.match(theme, /dataset\.theme/);
   assert.match(theme, /dataset\.effects/);
-  assert.match(theme, /dir = /);
+  assert.doesNotMatch(theme, /\blang\b|\bdir\b|Persian|rtl/i);
 });
 
-test('Persian translation is complete and RTL is wired', () => {
-  const fa = JSON.parse(text('../apps/panel/public/i18n/fa.json'));
-  assert.ok(Object.keys(fa).length >= 70);
-  assert.equal(fa['nav.home'], 'خانه');
+test('the panel is English only', () => {
+  assert.equal(existsSync(new URL('../apps/panel/public/i18n/fa.json', import.meta.url)), false);
   const i18n = text('../apps/panel/public/i18n.js');
-  assert.match(i18n, /direction\(code\)/);
-  assert.match(i18n, /rtl/);
+  assert.doesNotMatch(i18n, /\bfa\b|rtl|Persian|فارسی/i);
+  assert.match(i18n, /languages\(\)/);
+  const app = text('../apps/panel/public/app.js');
+  assert.doesNotMatch(app, /setLanguage|ui-lang|data-action="lang"|language\(\)/);
+  assert.match(app, /nav\.donate/);
 });
 
 test('every panel response is protected and cache-busted', () => {

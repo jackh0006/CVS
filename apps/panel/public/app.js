@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 import { escapeHtml as esc } from './escape.js';
-import { df, direction, language, languages, nf, setLanguage, t } from './i18n.js';
+import { df, nf, t } from './i18n.js';
 
-const VERSION = '1.13.3';
+const VERSION = '1.14.0';
 const BASE = location.pathname.replace(/\/index\.html$/, '').replace(/\/+$/, '');
 const root = document.getElementById('app');
 const app = {
@@ -21,10 +21,6 @@ function saveUi(patch) {
   try { localStorage.setItem(UI_KEY, JSON.stringify(next)); } catch {}
   if (patch.theme) document.documentElement.dataset.theme = patch.theme;
   if (patch.effects) document.documentElement.dataset.effects = patch.effects;
-  if (patch.lang) {
-    document.documentElement.lang = patch.lang;
-    document.documentElement.dir = direction(patch.lang);
-  }
   return next;
 }
 function themeName() {
@@ -55,8 +51,33 @@ const ICONS = {
   download: '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>',
   upload: '<path d="M12 21V9"/><path d="m7 14 5-5 5 5"/><path d="M5 3h14"/>',
   arrow: '<path d="M5 12h14"/><path d="m13 6 6 6-6 6"/>',
-  eye: '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.5"/>'
+  eye: '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.5"/>',
+  heart: '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1.1L12 21l7.8-7.5 1.1-1.1a5.5 5.5 0 0 0-.1-7.8z"/>'
 };
+
+const BUILDER = {
+  name: 'jackh0006',
+  email: 'jackh109867@gmail.com',
+  github: 'https://github.com/jackh0006',
+  repo: 'https://github.com/jackh0006/CVS'
+};
+
+const DONATIONS = [
+  { asset: 'Bitcoin', network: 'BTC', address: 'bc1q8t0fn2yrsy4lh3m0pz34uj27t8vxjeavkjym83' },
+  { asset: 'Dogecoin', network: 'DOGE', address: 'D6ZdMQ7mHGGmuH9prpZ2zjpnG5Q3WVRDtC' },
+  { asset: 'Ethereum', network: 'ETH', address: '0xdad428900a4359be8f76b3062df34211582e09eb' },
+  { asset: 'Tether', network: 'USDT ERC-20', address: '0xdad428900a4359be8f76b3062df34211582e09eb' },
+  { asset: 'BNB', network: 'BEP-20', address: '0xdad428900a4359be8f76b3062df34211582e09eb' },
+  { asset: 'Tether', network: 'USDT BEP-20', address: '0xdad428900a4359be8f76b3062df34211582e09eb' },
+  { asset: 'TRON', network: 'TRX', address: 'TMpb6RNTuGNM1eTakm9kjds1mRTPYYJesf' },
+  { asset: 'Tether', network: 'USDT TRC-20', address: 'TMpb6RNTuGNM1eTakm9kjds1mRTPYYJesf' },
+  { asset: 'Solana', network: 'SOL', address: 'BDCCrRez1yD1RpkAtiqKKDk3BfxPD8P7nkL26jCYrzgL' },
+  { asset: 'Tether', network: 'USDT SPL', address: 'BDCCrRez1yD1RpkAtiqKKDk3BfxPD8P7nkL26jCYrzgL' },
+  { asset: 'USD Coin', network: 'USDC SPL', address: 'BDCCrRez1yD1RpkAtiqKKDk3BfxPD8P7nkL26jCYrzgL' },
+  { asset: 'XRP', network: 'XRP Ledger', address: 'rNUAhaATFLvosdu9m9M95bupRBtZ8eqpj9' },
+  { asset: 'Toncoin', network: 'TON', address: 'UQCu6-3yGyQ5dzvcCxr2gobuvx5ddbS9EC690qtey92P5_wX' },
+  { asset: 'Litecoin', network: 'LTC', address: 'ltc1q2gs89cfy3mumr7gu9w0zl9rllf80q67m5rmma8' }
+];
 
 function icon(name, size = 17) {
   return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
@@ -247,6 +268,7 @@ function pageTitle() {
     settings: t('nav.setup'),
     sessions: t('nav.sessions'),
     audit: t('nav.history'),
+    donate: t('nav.donate'),
     faq: t('nav.faq')
   })[app.view] || t('app.title');
 }
@@ -270,11 +292,11 @@ function paletteCommands() {
     { label: t('nav.setup'), view: 'settings' },
     { label: t('nav.sessions'), view: 'sessions' },
     { label: t('nav.history'), view: 'audit' },
+    { label: t('nav.donate'), view: 'donate' },
     { label: t('nav.faq'), view: 'faq' },
     { label: t('dash.create'), action: 'quick-create' },
     { label: t('common.publish'), action: 'publish' },
     { label: t('common.refresh'), action: 'reload' },
-    { label: t('common.language'), action: 'lang' },
     { label: t('common.theme'), action: 'theme' }
   ];
 }
@@ -334,7 +356,6 @@ function render() {
     : published
       ? badge(t('dash.published'), 'ok')
       : badge(t('dash.notPublished'), 'off');
-  const lang = language();
 
   root.className = 'app';
   root.innerHTML = `
@@ -351,6 +372,7 @@ function render() {
         ${navItem('settings', 'nav.setup', 'sliders')}
         ${navItem('sessions', 'nav.sessions', 'eye')}
         ${navItem('audit', 'nav.history', 'list')}
+        ${navItem('donate', 'nav.donate', 'heart')}
         ${navItem('faq', 'nav.faq', 'shield')}
       </nav>
       <div class="sidebar-foot">
@@ -365,7 +387,6 @@ function render() {
         <h1>${esc(pageTitle())}</h1>
         <span class="spacer"></span>
         <button type="button" class="btn ghost icon" data-action="palette" title="${esc(t('common.search'))} (Ctrl+K)" aria-label="${esc(t('common.search'))}">${icon('eye', 17)}</button>
-        <button type="button" class="btn ghost icon" data-action="lang" title="${esc(t('common.language'))}" aria-label="${esc(t('common.language'))}"><span class="mono" style="font-size:11px">${lang === 'fa' ? 'EN' : 'FA'}</span></button>
         <button type="button" class="btn ghost icon" data-action="theme" title="${esc(t('common.theme'))}" aria-label="${esc(t('common.theme'))}">${icon(themeName() === 'light' ? 'eye' : 'zap', 17)}</button>
         ${dirtyBadge}
         <button type="button" class="btn primary" data-action="publish">${icon('zap', 15)} ${esc(t('common.publish'))}</button>
@@ -405,6 +426,7 @@ function page() {
     case 'settings': return renderSettings();
     case 'sessions': return renderSessions();
     case 'audit': return renderAudit();
+    case 'donate': return renderDonate();
     case 'faq': return renderFaq();
     default: return renderDashboard();
   }
@@ -846,7 +868,9 @@ function renderUserEditor() {
 
 function renderAddresses() {
   const S = app.S;
-  const matrixIps = S.ipPools.flatMap((pool) => pool.addresses.map((address) => ({ pool, address })));
+  const matrixIps = [...new Map(S.ipPools
+    .flatMap((pool) => pool.addresses.map((address) => ({ pool, address })))
+    .map((item) => [item.address, item])).values()];
   const vpsInstall = `sudo apt-get update
 sudo apt-get install -y sniproxy
 sudo ufw allow OpenSSH
@@ -891,13 +915,16 @@ sudo ss -ltnp | grep ':443'`;
 
     <div class="panel">
       <div class="panel-head"><h2>Server matrix</h2><span class="spacer"></span><span class="faint">One IP + one relay per generated server</span></div>
-      <div class="notice info"><b>Generate separate, valid profiles at scale.</b> Choose Cloudflare IPs and optional ProxyIP relays. CVS creates an individual server with its own path and credentials for every pairing; it never puts multiple competing dial addresses into one VLESS profile.</div>
+      <div class="notice info"><b>Generate separate, valid profiles at scale.</b> Choose as many Cloudflare IPs as you like and optional ProxyIP relays. CVS creates an individual server with its own path and credentials for every pairing; the “Best Ping” profile then carries all of them in one config, so one import can race every IP. It never puts multiple competing dial addresses into one VLESS profile.</div>
       <form data-form="matrix" class="form-grid" style="margin-top:14px">
         <label class="field"><span>Server name prefix</span><input name="prefix" maxlength="42" value="CVS" placeholder="CVS"></label>
         <label class="field"><span>Protocol</span><select name="protocol">${option('vless', 'VLESS', 'vless')}${option('trojan', 'Trojan', 'vless')}</select></label>
-        <div class="field full"><span>Cloudflare IPs</span><div class="matrix-picks">${matrixIps.map(({ pool, address }) => `<label class="check"><input type="checkbox" name="cfIp" value="${esc(address)}"><span class="mono">${esc(address)}</span><small>${esc(pool.name)}</small></label>`).join('') || '<div class="notice">Add Cloudflare IPs above first. You can still create a normal automatic server from Servers.</div>'}</div></div>
+        <div class="field full"><span>Cloudflare IPs</span>
+          <div class="btn-row" style="margin-bottom:8px"><button type="button" class="btn small" data-action="matrix-all">Select all IPs</button><span class="help">${matrixIps.length} unique IP${matrixIps.length === 1 ? '' : 's'} available</span></div>
+          <div class="matrix-picks">${matrixIps.map(({ pool, address }) => `<label class="check"><input type="checkbox" name="cfIp" value="${esc(address)}"><span class="mono">${esc(address)}</span><small>${esc(pool.name)}</small></label>`).join('') || '<div class="notice">Add Cloudflare IPs above first. You can still create a normal automatic server from Servers.</div>'}</div>
+        </div>
         <div class="field full"><span>ProxyIP relays (optional)</span><div class="matrix-picks">${S.upstreams.map((u) => `<label class="check"><input type="checkbox" name="upstreamId" value="${esc(u.id)}"><span>${esc(u.name)}</span><small class="mono">${esc(u.host)}:${u.port}</small></label>`).join('') || '<div class="notice">No relay selected means direct Workers egress for each IP.</div>'}</div></div>
-        <div class="field full"><span class="help">Maximum 32 generated servers per run. Generated nodes are saved and published immediately. Existing users with no node restriction receive new enabled nodes automatically.</span><button class="btn primary" type="submit" ${matrixIps.length ? '' : 'disabled'}>${icon('plus', 14)} Generate server matrix</button></div>
+        <div class="field full"><span class="help">Maximum 128 generated servers per run. Generated nodes are saved and published immediately. Existing users with no node restriction receive new enabled nodes automatically.</span><button class="btn primary" type="submit" ${matrixIps.length ? '' : 'disabled'}>${icon('plus', 14)} Generate server matrix</button></div>
       </form>
     </div>
 
@@ -908,10 +935,13 @@ sudo ss -ltnp | grep ':443'`;
         <br><b>How to use:</b> paste an IP here, then edit a server and choose <b>“A Cloudflare IP from my list”</b>.
       </div>
       <form data-form="pool" class="form-grid">
-        <label class="field"><span>List name</span><input type="text" name="name" placeholder="My Cloudflare IPs" required></label>
-        <label class="field"><span>Tag (optional)</span><input type="text" name="tag" placeholder="EU mobile"></label>
-        <label class="field full"><span>IPs (one per line or comma separated)</span><textarea name="addresses" class="code" placeholder="104.16.1.1&#10;2606:4700::1"></textarea></label>
-        <div class="field full"><button class="btn" type="submit">${icon('plus', 14)} Save IPs</button></div>
+        <label class="field"><span>Add to</span>
+          <select name="poolId"><option value="">Create a new list</option>${S.ipPools.map((p) => option(p.id, `${p.name} (${p.addresses.length} IPs)`, '')).join('')}</select>
+        </label>
+        <label class="field"><span>New list name</span><input type="text" name="name" placeholder="EU mobile" maxlength="64"></label>
+        <label class="field"><span>Tag (optional)</span><input type="text" name="tag" placeholder="EU mobile" maxlength="32"></label>
+        <label class="field full"><span>IPs (one per line or comma separated)</span><textarea name="addresses" class="code" placeholder="104.16.1.1&#10;2606:4700::1" required></textarea></label>
+        <div class="field full"><span class="help">Select an existing list to append, or leave “Create a new list” and give it a name. No list is created behind your back when you save a server.</span><button class="btn" type="submit">${icon('plus', 14)} Save IPs</button></div>
       </form>
       <div class="notice" style="margin-top:12px"><b>Find clean IPs:</b> download the helper for your OS, run it, then paste the fastest lines above.
         <div class="btn-row" style="margin-top:8px">
@@ -1182,11 +1212,6 @@ function renderSettings() {
             ${option('light', 'Light', themeName())}
           </select>
         </label>
-        <label class="field"><span>${esc(t('common.language'))}</span>
-          <select id="ui-lang">
-            ${languages().map((item) => option(item.code, item.label, language())).join('')}
-          </select>
-        </label>
         <label class="field"><span>${esc(t('common.effects'))}</span>
           <select id="ui-effects">
             ${option('full', t('common.effects.full'), effectsName())}
@@ -1242,6 +1267,40 @@ function renderAudit() {
 }
 
 
+function renderDonate() {
+  const all = DONATIONS.map((item) => `${item.asset} (${item.network}): ${item.address}`).join('\n');
+  return `
+    <div class="panel hero">
+      <div>
+        <div class="eyebrow">Support</div>
+        <h2>${esc(t('donate.title'))}</h2>
+        <p>${esc(t('donate.lead'))}</p>
+      </div>
+      <div class="btn-row">
+        <a class="btn" href="${esc(BUILDER.repo)}" target="_blank" rel="noreferrer">${icon('link', 15)} GitHub</a>
+        <button type="button" class="btn" data-action="copy" data-value="${esc(all)}">${icon('copy', 15)} ${esc(t('donate.copyAll'))}</button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head"><h2>Crypto wallets</h2><span class="spacer"></span><span class="faint">${DONATIONS.length} wallets</span></div>
+      <div class="notice warn">${esc(t('donate.note'))}</div>
+      <div class="stack">
+        ${DONATIONS.map((item) => `<div class="kv">
+          <span class="k"><b>${esc(item.asset)}</b><br><span class="faint">${esc(item.network)}</span></span>
+          <span class="v mono">${esc(item.address)}</span>
+          <button type="button" class="btn small" data-action="copy" data-value="${esc(item.address)}">${icon('copy', 14)} ${esc(t('common.copy'))}</button>
+        </div>`).join('')}
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head"><h2>${esc(t('donate.builder'))}</h2></div>
+      <p style="margin:0 0 8px">${esc(t('donate.builtBy'))} <a href="${esc(BUILDER.github)}" target="_blank" rel="noreferrer">${esc(BUILDER.name)}</a></p>
+      <p class="help" style="margin:0">${esc(t('donate.contact'))} · <a href="mailto:${esc(BUILDER.email)}">${esc(BUILDER.email)}</a></p>
+    </div>`;
+}
+
 function renderFaq() {
   const items = [
     ['Chrome works but a site hangs', 'QUIC is probably not blocked. Enable “Block QUIC / UDP” and re-download the Xray JSON. Chrome falls back to TCP within about a second when UDP/443 is refused.'],
@@ -1291,6 +1350,7 @@ function renderLogin(error = '') {
           <button class="btn primary w-full" type="submit">${esc(t('login.signin'))}</button>
           <div class="login-error" id="login-error" role="alert">${esc(error)}</div>
         </form>
+        <p class="help" style="text-align:center;margin-top:16px">Built by <a href="${esc(BUILDER.github)}" target="_blank" rel="noreferrer">${esc(BUILDER.name)}</a> · <a href="mailto:${esc(BUILDER.email)}">${esc(BUILDER.email)}</a></p>
       </main>
     </div>`;
 }
@@ -1431,8 +1491,7 @@ function parseNodeForm(form) {
     destPorts: parseList(fd.get('destPorts')).map(Number).filter((p) => Number.isInteger(p)),
     allowCf: fd.get('allowCf') === 'on',
     notes: String(fd.get('notes') || ''),
-    _newUpstream: newUpstream,
-    _rememberIp: (mode === 'ip' || mode === 'cfip') ? addressValue : ''
+    _newUpstream: newUpstream
   };
 }
 
@@ -1487,16 +1546,6 @@ async function handleForm(form) {
       node.upstreamId = upstream.id;
     }
     delete node._newUpstream;
-
-    if (node._rememberIp) {
-      let pool = app.S.ipPools.find((p) => p.name === 'My Cloudflare IPs');
-      if (!pool) {
-        pool = { id: rid('pool'), name: 'My Cloudflare IPs', tag: '', addresses: [] };
-        app.S.ipPools.push(pool);
-      }
-      if (!pool.addresses.includes(node._rememberIp)) pool.addresses.push(node._rememberIp);
-    }
-    delete node._rememberIp;
 
     const index = app.S.nodes.findIndex((n) => n.id === node.id);
     if (index === -1) app.S.nodes.push(node);
@@ -1640,12 +1689,22 @@ async function handleForm(form) {
 
   if (name === 'pool') {
     const fd = new FormData(form);
-    app.S.ipPools.push({
-      id: rid('pool'),
-      name: String(fd.get('name') || '').trim(),
-      tag: String(fd.get('tag') || '').trim(),
-      addresses: parseList(fd.get('addresses'))
-    });
+    const addresses = parseList(fd.get('addresses'));
+    if (!addresses.length) throw new Error('Add at least one IP address.');
+    const poolId = String(fd.get('poolId') || '');
+    const existing = poolId ? app.S.ipPools.find((pool) => pool.id === poolId) : null;
+    if (existing) {
+      existing.addresses = [...new Set([...existing.addresses, ...addresses])].slice(0, 256);
+    } else {
+      const listName = String(fd.get('name') || '').trim();
+      if (!listName) throw new Error('Give the new list a name, or choose an existing list.');
+      app.S.ipPools.push({
+        id: rid('pool'),
+        name: listName,
+        tag: String(fd.get('tag') || '').trim(),
+        addresses: [...new Set(addresses)].slice(0, 256)
+      });
+    }
     await save();
     await publish({ silent: true });
     render();
@@ -1677,7 +1736,7 @@ async function handleForm(form) {
     if (!ips.length) throw new Error('Select at least one Cloudflare IP.');
     const relays = upstreamIds.length ? upstreamIds : [''];
     const count = ips.length * relays.length;
-    if (count > 32) throw new Error(`This selection would create ${count} servers. Limit one batch to 32.`);
+    if (count > 128) throw new Error(`This selection would create ${count} servers. Limit one batch to 128.`);
     const prefix = String(fd.get('prefix') || '').trim() || 'CVS';
     const protocol = String(fd.get('protocol') || 'vless') === 'trojan' ? 'trojan' : 'vless';
     const host = app.S.settings.edgeHost || app.META.edgeHost || '';
@@ -1794,16 +1853,15 @@ async function previewNode(form) {
 
 async function handleAction(action, el) {
   if (action === 'menu') { app.menuOpen = !app.menuOpen; render(); return; }
+  if (action === 'matrix-all') {
+    const boxes = [...document.querySelectorAll('input[name="cfIp"]')];
+    const all = boxes.length > 0 && boxes.every((box) => box.checked);
+    boxes.forEach((box) => { box.checked = !all; });
+    return;
+  }
   if (action === 'menu-close') { app.menuOpen = false; render(); return; }
   if (action === 'palette') { app.palette = true; render(); return; }
   if (action === 'palette-close') { app.palette = false; render(); return; }
-  if (action === 'lang') {
-    const next = language() === 'fa' ? 'en' : 'fa';
-    saveUi({ lang: next });
-    await setLanguage(next);
-    render();
-    return;
-  }
   if (action === 'toggle-password') {
     const input = document.getElementById('login-password');
     if (!input) return;
@@ -2203,11 +2261,6 @@ root.addEventListener('change', (event) => {
     render();
     return;
   }
-  if (event.target.id === 'ui-lang') {
-    saveUi({ lang: event.target.value });
-    setLanguage(event.target.value).then(() => render()).catch(() => {});
-    return;
-  }
   if (event.target.id === 'restore-file') {
     const file = event.target.files?.[0];
     if (!file) return;
@@ -2234,7 +2287,6 @@ root.addEventListener('change', (event) => {
 
 async function boot() {
   const ui = loadUi();
-  await setLanguage(ui.lang === 'fa' ? 'fa' : 'en');
   if (ui.theme) document.documentElement.dataset.theme = ui.theme;
   if (ui.effects) document.documentElement.dataset.effects = ui.effects;
   window.addEventListener('offline', () => {

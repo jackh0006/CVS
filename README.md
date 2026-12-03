@@ -102,8 +102,8 @@ Then, in the panel:
 - **DPI resistance:** TLS fragment profiles (Low→Severe/Custom), direct “worker-less” configs that survive a blocked workers.dev, extra TLS/HTTP ports, ECH, uTLS fingerprints, camouflage reverse proxy.
 - **DNS that works:** the edge answers UDP/53 through DoH with a subrequest budget; profiles resolve DNS in the core over non-Cloudflare resolvers (8.8.8.8 / 9.9.9.9).
 - **ProxyIP pool** for Cloudflare-hosted sites, with health tracking and a latency test page.
-- **Panel extras:** client compatibility table, FAQ/troubleshooting, clean-IP scanner generator, exit-IP check, settings export/reset.
-- **Modern control panel:** design-token UI with dark/light themes, English + Persian (RTL), a command palette (Ctrl/Cmd+K), effects levels for old phones, and a UI consistency gate in CI. Screenshots of every screen live in `docs/screens/`; the device checklist is [docs/UI-DEVICE-MATRIX.md](docs/UI-DEVICE-MATRIX.md).
+- **Panel extras:** client compatibility table, FAQ/troubleshooting, clean-IP scanner generator, exit-IP check, settings export/reset, and a Donate page with the builder's crypto wallets.
+- **Modern control panel:** design-token UI with dark/light themes, an English-only interface, a command palette (Ctrl/Cmd+K), effects levels for old phones, and a UI consistency gate in CI. Screenshots of every screen live in `docs/screens/`; the device checklist is [docs/UI-DEVICE-MATRIX.md](docs/UI-DEVICE-MATRIX.md).
 
 ## Update without rebuilding your setup
 
@@ -672,6 +672,15 @@ CVS is a self-hosted relay that runs on **your own** Cloudflare account. You are
 - Practical precautions: use a **separate Cloudflare account** from anything you care about, keep volume low, do not resell access, do not run public or multi-tenant proxies, and keep a non-Cloudflare fallback (VPS) ready.
 - The platform limits that shape this design are documented in [Honest limitations](#honest-limitations): 100k requests/day and 10 ms CPU on Free, 50 subrequests per request, six simultaneous connections, TCP only, and no outbound TCP to Cloudflare ranges.
 - Nothing here hides your account from Cloudflare. If that matters to you, a Worker is the wrong tool.
+
+## Donate
+
+CVS is free, open source, and runs on Cloudflare's free plan. Donations pay for
+servers, testing devices, and maintenance. The panel has a **Donate** page with
+copy buttons for every wallet; the same list is in [`DONATIONS.md`](DONATIONS.md).
+
+Only send the matching asset on the matching network. A wrong network can
+permanently lose the funds.
 
 ## Security
 

@@ -56,7 +56,7 @@ function dirSize(path) {
 }
 
 function assetBudget() {
-  const files = ['index.html', 'styles.css', 'app.js', 'escape.js', 'i18n.js', 'theme.js', 'i18n/fa.json', 'vendor/qrcode.js', 'favicon.svg'];
+  const files = ['index.html', 'styles.css', 'app.js', 'escape.js', 'i18n.js', 'theme.js', 'vendor/qrcode.js', 'favicon.svg'];
   const raw = files.reduce((total, file) => total + readFileSync(join(ROOT, 'apps/panel/public', file)).length, 0);
   const gzip = files.reduce((total, file) => total + gzipSync(readFileSync(join(ROOT, 'apps/panel/public', file))).length, 0);
   return { raw, gzip, files: files.length, limit: 350 * 1024, ok: gzip < 350 * 1024 };

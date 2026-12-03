@@ -6,7 +6,7 @@
  *   CVS_PANEL_URL=http://127.0.0.1:8788/work/dev \
  *   CVS_PANEL_PASSWORD=... node scripts/ui-check.mjs
  *
- * It logs in, visits every view, toggles theme and language, captures
+ * It logs in, visits every view, toggles theme, captures
  * screenshots into docs/screens/, and fails on console errors, exceptions,
  * CSP violations, horizontal overflow, unlabelled buttons, low contrast text,
  * small touch targets or API responses >= 400.
@@ -238,7 +238,7 @@ async function main() {
       await navigate(`${BASE}/`);
     }
 
-    const views = ['dashboard', 'nodes', 'users', 'addresses', 'settings', 'sessions', 'audit', 'faq'];
+    const views = ['dashboard', 'nodes', 'users', 'addresses', 'settings', 'sessions', 'audit', 'donate', 'faq'];
     const visit = async (view) => {
       await cdp.evaluate(`document.querySelector('[data-nav="${view}"]')?.click()`);
       await sleep(500);
@@ -282,23 +282,12 @@ async function main() {
     pump();
     await shot('360-dark-link');
 
-    // Mobile light + Persian RTL.
+    // Mobile light.
     await cdp.evaluate(`document.querySelector('[data-action="theme"]')?.click()`);
     await visit('dashboard');
     await shot('360-light-dashboard');
-    await cdp.evaluate(`document.querySelector('[data-action="lang"]')?.click()`);
-    await sleep(800);
-    await visit('dashboard');
-    await shot('360-light-fa-dashboard');
-    await visit('settings');
-    await shot('360-light-fa-settings');
-    const dir = await cdp.evaluate('document.documentElement.dir');
-    const lang = await cdp.evaluate('document.documentElement.lang');
-    if (!(dir === 'rtl' && lang === 'fa')) record(`language switch failed (lang=${lang} dir=${dir})`);
 
     // Tablet.
-    await cdp.evaluate(`document.querySelector('[data-action="lang"]')?.click()`);
-    await sleep(600);
     await cdp.evaluate(`document.querySelector('[data-action="theme"]')?.click()`);
     await setup(768, 1024);
     await visit('dashboard');

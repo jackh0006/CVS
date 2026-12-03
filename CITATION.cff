@@ -8,6 +8,7 @@ url: "https://github.com/jackh0006/CVS"
 authors:
   - name: "jackh0006"
     alias: "jackh0006"
+    email: "jackh109867@gmail.com"
     website: "https://github.com/jackh0006"
 keywords:
   - vless
@@ -16,5 +17,5 @@ keywords:
   - proxy
   - censorship-circumvention
   - dns-over-https
-version: 1.13.3
+version: 1.14.0
 date-released: "2026-12-03"
