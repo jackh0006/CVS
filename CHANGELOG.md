@@ -2,7 +2,18 @@
 
 All notable changes are documented here.
 
-## Unreleased — Windows HTTP CONNECT exit
+## 1.17.0 — 2026-12-03
+
+### New: VPN downloads page
+
+The panel now has a **VPN** page with one-click downloads for sing-box, Xray,
+Clash/Mihomo and VLESS profiles. The files are generated from the same state as
+the subscription link, require panel authentication, and are served as
+attachments. The page also explains why the official WireGuard and OpenVPN
+Connect apps cannot carry VLESS through Cloudflare: WireGuard is UDP-only and
+OpenVPN is not HTTPS, so Cloudflare Workers cannot relay them. The sing-box /
+Xray TUN profiles give the same full-device VPN behavior while keeping
+Cloudflare on 443 with the normal SNI.
 
 ### New: native Windows installer
 
