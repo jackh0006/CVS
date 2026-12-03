@@ -547,6 +547,10 @@ td.right { text-align: end; }
 @media (max-width: 640px) {
   .scrim { align-items: end; padding: 0; }
   .sheet { inline-size: 100%; border-end-start-radius: 0; border-end-end-radius: 0; border-radius: var(--radius-3) var(--radius-3) 0 0; }
+  /* Keep the small top bar readable: title, Publish and Sign out remain. */
+  .topbar .badge,
+  .topbar .btn.icon[data-action="palette"],
+  .topbar .btn.icon[data-action="theme"] { display: none; }
 }
 .palette { inline-size: min(640px, 100%); align-self: start; margin-block-start: 10vh; }
 .palette input { font-size: var(--text-base); }

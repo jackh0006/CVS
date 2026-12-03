@@ -14,7 +14,7 @@ unlabelled controls, small touch targets or low-contrast text.
 
 | Check | Result |
 |---|---|
-| Every view renders (title + content) | 10/10 views at 360×740 and 1366×768 |
+| Every view renders (title + content) | 11/11 views at 360×740 and 1366×768 |
 | Console errors / unhandled rejections | 0 |
 | CSP violations | 0 |
 | Horizontal overflow | none |

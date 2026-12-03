@@ -2,6 +2,33 @@
 
 All notable changes are documented here.
 
+## 1.15.1 — 2026-12-03
+
+### New: Guides page for every part of the panel
+
+A new **Guides** page collects the full field manual in one place:
+
+- fastest safe baseline (port 443, TLS, ALPN, early data, mux off, QUIC block)
+- apps/devices matrix and import formats
+- Cloudflare IP lists, Select all, matrix, clean-IP testing
+- main-exit proxies: Raw vs SOCKS5/HTTP, fail-closed, why a CF-only ProxyIP
+  causes TLS handshake failures
+- ECH: custom domain, Cloudflare toggle, Fetch ECH, client support, verification,
+  rotation and limits
+- DPI/ISP/website visibility, camouflage and fragment trade-offs
+- security checklist
+- Free/Paid limits, 1001/1027/1102 handling
+- troubleshooting table
+- exact verification commands
+- what CVS cannot do
+
+The page also shows the current edge host, domain/ECH counts, server count,
+main-exit count, fragment profile, QUIC blocking, IP version, Best Ping, DoH
+budget and subscription refresh, so the instructions match the live settings.
+
+The small mobile top bar now hides the secondary icons and the unpublished
+badge, keeping the title, Publish and Sign out visible without clipping.
+
 ## 1.15.0 — 2026-12-03
 
 ### New: use a proxy as the main exit, not only a fallback

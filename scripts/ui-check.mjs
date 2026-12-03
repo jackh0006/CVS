@@ -238,7 +238,7 @@ async function main() {
       await navigate(`${BASE}/`);
     }
 
-    const views = ['dashboard', 'nodes', 'users', 'addresses', 'settings', 'sessions', 'audit', 'donate', 'faq'];
+    const views = ['dashboard', 'nodes', 'users', 'addresses', 'settings', 'sessions', 'audit', 'donate', 'guides', 'faq'];
     const visit = async (view) => {
       await cdp.evaluate(`document.querySelector('[data-nav="${view}"]')?.click()`);
       await sleep(500);

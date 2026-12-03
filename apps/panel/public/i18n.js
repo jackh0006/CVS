@@ -16,6 +16,7 @@ const EN = {
   'nav.sessions': 'Sessions',
   'nav.history': 'History',
   'nav.donate': 'Donate',
+  'nav.guides': 'Guides',
   'nav.faq': 'FAQ',
   'common.save': 'Save',
   'common.publish': 'Publish',

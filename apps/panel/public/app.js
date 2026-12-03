@@ -2,7 +2,7 @@
 import { escapeHtml as esc } from './escape.js';
 import { df, nf, t } from './i18n.js';
 
-const VERSION = '1.15.0';
+const VERSION = '1.15.1';
 const BASE = location.pathname.replace(/\/index\.html$/, '').replace(/\/+$/, '');
 const root = document.getElementById('app');
 const app = {
@@ -52,7 +52,8 @@ const ICONS = {
   upload: '<path d="M12 21V9"/><path d="m7 14 5-5 5 5"/><path d="M5 3h14"/>',
   arrow: '<path d="M5 12h14"/><path d="m13 6 6 6-6 6"/>',
   eye: '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.5"/>',
-  heart: '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1.1L12 21l7.8-7.5 1.1-1.1a5.5 5.5 0 0 0-.1-7.8z"/>'
+  heart: '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1.1L12 21l7.8-7.5 1.1-1.1a5.5 5.5 0 0 0-.1-7.8z"/>',
+  book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>'
 };
 
 const BUILDER = {
@@ -270,6 +271,7 @@ function pageTitle() {
     sessions: t('nav.sessions'),
     audit: t('nav.history'),
     donate: t('nav.donate'),
+    guides: t('nav.guides'),
     faq: t('nav.faq')
   })[app.view] || t('app.title');
 }
@@ -294,6 +296,7 @@ function paletteCommands() {
     { label: t('nav.sessions'), view: 'sessions' },
     { label: t('nav.history'), view: 'audit' },
     { label: t('nav.donate'), view: 'donate' },
+    { label: t('nav.guides'), view: 'guides' },
     { label: t('nav.faq'), view: 'faq' },
     { label: t('dash.create'), action: 'quick-create' },
     { label: t('common.publish'), action: 'publish' },
@@ -374,6 +377,7 @@ function render() {
         ${navItem('sessions', 'nav.sessions', 'eye')}
         ${navItem('audit', 'nav.history', 'list')}
         ${navItem('donate', 'nav.donate', 'heart')}
+        ${navItem('guides', 'nav.guides', 'book')}
         ${navItem('faq', 'nav.faq', 'shield')}
       </nav>
       <div class="sidebar-foot">
@@ -428,6 +432,7 @@ function page() {
     case 'sessions': return renderSessions();
     case 'audit': return renderAudit();
     case 'donate': return renderDonate();
+    case 'guides': return renderGuides();
     case 'faq': return renderFaq();
     default: return renderDashboard();
   }
@@ -1315,6 +1320,241 @@ function renderDonate() {
       <div class="panel-head"><h2>${esc(t('donate.builder'))}</h2></div>
       <p style="margin:0 0 8px">${esc(t('donate.builtBy'))} <a href="${esc(BUILDER.github)}" target="_blank" rel="noreferrer">${esc(BUILDER.name)}</a></p>
       <p class="help" style="margin:0">${esc(t('donate.contact'))} · <a href="mailto:${esc(BUILDER.email)}">${esc(BUILDER.email)}</a></p>
+    </div>`;
+}
+
+function renderGuides() {
+  const S = app.S;
+  const active = S.nodes.filter((n) => n.enabled).length;
+  const forced = S.nodes.filter((n) => n.forceUpstream).length;
+  const echNodes = S.nodes.filter((n) => n.security.ech).length;
+  const echDomains = S.domains.filter((d) => d.echConfig).length;
+  const frag = S.settings.fragmentProfile || 'off';
+  const ipVersion = S.settings.ipVersion === 'v4' ? 'IPv4 only' : S.settings.ipVersion === 'v6' ? 'IPv6 only' : 'IPv4 + IPv6';
+  const budget = Number.isInteger(S.settings.dohSubrequestBudget) ? S.settings.dohSubrequestBudget : 40;
+  const verification = `E=<edge-host>
+curl -s -o /dev/null -w '%{http_code}\\n' "https://$E/"
+curl -s -o /dev/null -w '%{http_code}\\n' --connect-to "$E:443:<clean-ip>:443" "https://$E/"
+curl -s -o /dev/null -w '%{http_code}\\n' -m 15 --http1.1 \\
+  -H 'Connection: Upgrade' -H 'Upgrade: websocket' \\
+  -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \\
+  "https://$E<secret-path>?ed=2048"
+cd ~/CVS-main && bash install.sh --doctor`;
+  return `
+    <div class="panel hero">
+      <div>
+        <div class="eyebrow">Field manual</div>
+        <h2>Guides for every part</h2>
+        <p>One page for the fastest safe baseline, clients, Cloudflare IPs, main-exit proxies, ECH, DPI, security, limits and troubleshooting. Every instruction matches the settings in this panel.</p>
+      </div>
+      <div class="btn-row">
+        <button type="button" class="btn" data-nav="nodes">Servers</button>
+        <button type="button" class="btn" data-nav="addresses">IPs &amp; proxies</button>
+        <button type="button" class="btn" data-nav="settings">Setup</button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head"><h2>Your setup right now</h2><span class="spacer"></span>${badge(VERSION, 'info')}</div>
+      <div class="stack">
+        <div class="kv"><span class="k">Edge host</span><span class="v mono">${esc(S.settings.edgeHost || 'not set')}</span></div>
+        <div class="kv"><span class="k">Custom domains / ECH configs</span><span class="v">${S.domains.length} / ${echDomains}</span></div>
+        <div class="kv"><span class="k">Servers on / total</span><span class="v">${active} / ${S.nodes.length}</span></div>
+        <div class="kv"><span class="k">Main exit via proxy</span><span class="v">${forced} server${forced === 1 ? '' : 's'}</span></div>
+        <div class="kv"><span class="k">ECH on servers</span><span class="v">${echNodes}</span></div>
+        <div class="kv"><span class="k">Fragment profile</span><span class="v mono">${esc(frag)}</span></div>
+        <div class="kv"><span class="k">Block QUIC / UDP</span><span class="v">${S.settings.blockQuic ? 'on' : 'off'}</span></div>
+        <div class="kv"><span class="k">IP version</span><span class="v">${ipVersion}</span></div>
+        <div class="kv"><span class="k">Best Ping</span><span class="v">${S.settings.bestPing !== false ? 'on' : 'off'}</span></div>
+        <div class="kv"><span class="k">DoH budget / connection</span><span class="v">${budget === 0 ? 'unlimited' : budget}</span></div>
+        <div class="kv"><span class="k">Subscription refresh</span><span class="v">${Number(S.settings.subscriptionUpdateHours) || 12} h</span></div>
+      </div>
+      <div class="notice info" style="margin-top:12px">If a value above is not what you want, change it in <b>Setup</b>, <b>Network</b> or the server editor. The rest of this page explains the safe values.</div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head"><h2>Contents</h2></div>
+      <div class="btn-row" style="flex-wrap:wrap">
+        <a class="btn small" href="#guide-start">1 · Fastest baseline</a>
+        <a class="btn small" href="#guide-clients">2 · Apps &amp; devices</a>
+        <a class="btn small" href="#guide-ips">3 · Cloudflare IPs</a>
+        <a class="btn small" href="#guide-exit">4 · Main exit proxy</a>
+        <a class="btn small" href="#guide-ech">5 · ECH</a>
+        <a class="btn small" href="#guide-dpi">6 · DPI &amp; looking normal</a>
+        <a class="btn small" href="#guide-security">7 · Security</a>
+        <a class="btn small" href="#guide-limits">8 · Stability &amp; limits</a>
+        <a class="btn small" href="#guide-trouble">9 · Troubleshooting</a>
+        <a class="btn small" href="#guide-verify">10 · Verify</a>
+        <a class="btn small" href="#guide-cannot">11 · What cannot work</a>
+      </div>
+    </div>
+
+    <div class="panel" id="guide-start">
+      <div class="panel-head"><h2>1 · Fastest safe baseline</h2><span class="spacer"></span>${badge('start here', 'ok')}</div>
+      <div class="notice ok">For most people, on most devices: VLESS + WebSocket + TLS on port 443, Automatic or a custom domain, Best Ping on, fragment off, QUIC/UDP blocked in the client.</div>
+      <div class="table-wrap">
+        <table><thead><tr><th>Setting</th><th>Use</th><th>Why</th></tr></thead><tbody>
+          <tr><td>Address</td><td><b>Automatic</b> or <b>my own domain</b></td><td>No IP bookkeeping; a domain looks normal and is required for ECH.</td></tr>
+          <tr><td>Port</td><td><b>443</b></td><td>The most reliable Cloudflare TLS port and the least suspicious.</td></tr>
+          <tr><td>TLS</td><td><b>On</b></td><td>Needed for WebSocket over HTTPS and ECH.</td></tr>
+          <tr><td>ALPN</td><td><span class="mono">http/1.1</span></td><td>Cloudflare WebSockets are most reliable over HTTP/1.1.</td></tr>
+          <tr><td>Fingerprint</td><td><b>chrome</b></td><td>uTLS fingerprint that blends in with normal browsers.</td></tr>
+          <tr><td>Early data</td><td><b>2048</b></td><td>Standard for v2rayNG; lower it to 0 only if a client misbehaves.</td></tr>
+          <tr><td>Mux</td><td><b>Off</b></td><td>CVS does not implement smux; generated profiles disable it.</td></tr>
+          <tr><td>QUIC / UDP</td><td><b>Block</b></td><td>Chrome falls back to TCP/TLS; otherwise QUIC bypasses the tunnel and leaks.</td></tr>
+          <tr><td>Fragment</td><td><b>Off</b> normally</td><td>Adds latency. Turn it on only if your ISP breaks the TLS handshake.</td></tr>
+          <tr><td>Best Ping</td><td><b>On</b> when you have several IPs</td><td>One import races every address and chooses the fastest.</td></tr>
+          <tr><td>DNS</td><td><b>DoH</b> in the client</td><td>Plain DNS leaks the domains you visit.</td></tr>
+        </tbody></table>
+      </div>
+      <div class="notice warn" style="margin-top:12px"><b>Do not test with example.com.</b> It is itself behind Cloudflare, so a direct Worker connection cannot reach it. Use <span class="mono">https://www.google.com/generate_204</span>, <span class="mono">https://www.gstatic.com/generate_204</span> or <span class="mono">https://github.com</span>.</div>
+    </div>
+
+    <div class="panel" id="guide-clients">
+      <div class="panel-head"><h2>2 · Apps and devices</h2></div>
+      <div class="notice info">Import the <b>subscription</b> when possible, not a single link. The subscription updates when you change the panel and the Best Ping profile carries every selected IP. Use the format the app actually understands.</div>
+      <div class="table-wrap">
+        <table><thead><tr><th>App</th><th>Platform</th><th>Import</th><th>Notes</th></tr></thead><tbody>
+          <tr><td><b>v2rayNG</b></td><td>Android</td><td>Xray JSON or VLESS link</td><td>Best default. Use the Xray profile for Best Ping and ECH.</td></tr>
+          <tr><td><b>v2rayN / NekoRay</b></td><td>Windows / Linux</td><td>Xray JSON</td><td>Use the array or single config; keep Mux off.</td></tr>
+          <tr><td><b>MahsaNG / Streisand</b></td><td>Android / desktop</td><td>Xray JSON</td><td>Recent Xray cores; ECH support depends on the build.</td></tr>
+          <tr><td><b>Karing / Hiddify / NekoBox / husi</b></td><td>Android / iOS / desktop</td><td>sing-box JSON</td><td>sing-box 1.13+ for modern fields and ECH.</td></tr>
+          <tr><td><b>Mihomo / Clash Verge Rev / FlClash / Stash</b></td><td>desktop / iOS</td><td>Clash YAML</td><td>Mihomo 1.19.20+ for ECH; profile enables geodata-mode.</td></tr>
+          <tr><td><b>Shadowrocket</b></td><td>iOS</td><td>VLESS link / subscription</td><td>Use a recent version; ECH support is limited.</td></tr>
+          <tr><td><b>WireGuard / Amnezia / WG Tunnel</b></td><td>all</td><td>—</td><td>Not supported: CVS relays TCP and DNS/53 only.</td></tr>
+        </tbody></table>
+      </div>
+      <div class="notice" style="margin-top:12px"><b>Android:</b> the app creates the VPN; do not enable a second TUN. <b>Desktop:</b> TUN is optional and needs root; SOCKS/HTTP mode works without it. <b>iOS:</b> import the profile into the app's own VPN extension.</div>
+    </div>
+
+    <div class="panel" id="guide-ips">
+      <div class="panel-head"><h2>3 · Cloudflare IPs and multi-IP configs</h2></div>
+      <div class="notice info"><b>A clean IP is a front door, not an exit.</b> Your client connects to it, but the website still sees the Worker's exit (Cloudflare) unless a main-exit proxy is enabled.</div>
+      <ol style="margin:0;padding-inline-start:20px;line-height:1.9">
+        <li><b>Network → Cloudflare IPs.</b> Add a list, or choose an existing list under <b>Add to</b>. One IP per line; up to 256.</li>
+        <li><b>Servers → Edit → Cloudflare IPs in this config.</b> Check the IPs you want, or press <b>Select all</b>. Up to 128 per server.</li>
+        <li>Save and publish. The Best Ping config races every checked IP; every outbound keeps the same path and UUID.</li>
+        <li>To create a separate server per IP instead, use <b>Network → Server matrix</b>, select all IPs, and generate. Matrix limit: 128 servers per run.</li>
+      </ol>
+      <div class="notice warn" style="margin-top:12px">A clean IP must really forward port 443 to Cloudflare. If it does not answer, the client cannot connect. Test it with the command in section 10. A random non-Cloudflare IP is not a clean IP.</div>
+      <div class="notice" style="margin-top:12px"><b>IPv4 / IPv6:</b> use <b>both</b> for mobile networks. If one network is broken, switch the server to IPv4 only. Lists are deduplicated across all lists in the matrix.</div>
+    </div>
+
+    <div class="panel" id="guide-exit">
+      <div class="panel-head"><h2>4 · Main exit proxy (website sees the proxy IP)</h2></div>
+      <div class="notice info"><b>Path:</b> client → Cloudflare Worker → proxy → website. Your ISP sees Cloudflare; the website sees the proxy's exit IP. The route is <b>fail-closed</b>: if the proxy is down, the connection fails instead of leaking through Cloudflare.</div>
+      <div class="table-wrap">
+        <table><thead><tr><th>Proxy type</th><th>Carries</th><th>Use when</th></tr></thead><tbody>
+          <tr><td><b>Raw ProxyIP</b></td><td>TLS on 443 only, SNI-based</td><td>You have a real VPS SNI relay. It is not a general TCP proxy.</td></tr>
+          <tr><td><b>SOCKS5</b></td><td>All TCP, hostnames or IPs</td><td>Best choice for a main exit. Works with Google/GitHub and non-TLS ports.</td></tr>
+          <tr><td><b>HTTP CONNECT</b></td><td>All TCP</td><td>Good if your proxy provider only offers HTTP CONNECT.</td></tr>
+        </tbody></table>
+      </div>
+      <div class="notice warn" style="margin-top:12px"><b>Never force a Cloudflare clean IP or a CF-only ProxyIP as the main exit.</b> It only fronts Cloudflare-hosted sites, so Google/GitHub will fail with a TLS handshake error. That is the most common cause of “TLS handshake failure”. Use SOCKS5/HTTP, or a real VPS SNI relay.</div>
+      <ol style="margin:0;padding-inline-start:20px;line-height:1.9">
+        <li><b>Network → ProxyIP fallbacks</b>: add a SOCKS5 or HTTP CONNECT proxy. Press <b>Test</b>; it must connect.</li>
+        <li><b>Servers → Edit</b>: choose the proxy under <b>ProxyIP fallback</b>, then check <b>Use this proxy as the main exit</b>.</li>
+        <li>Save and publish. In the client, open <span class="mono">https://api.ipify.org</span>; it must show the proxy's exit IP, not a Cloudflare IP.</li>
+      </ol>
+      <div class="notice" style="margin-top:12px">One proxy per server. “Random from ProxyIP pool” only pools Raw ProxyIPs. CVS does not implement multi-hop proxy chaining; for a true chain, use a VPS.</div>
+    </div>
+
+    <div class="panel" id="guide-ech">
+      <div class="panel-head"><h2>5 · ECH (Encrypted Client Hello)</h2><span class="spacer"></span>${echDomains ? badge(`${echDomains} config(s)`, 'ok') : badge('not configured', 'warn')}</div>
+      <div class="notice info"><b>What it hides:</b> the SNI of the connection from your device to the Worker (the camouflage/custom domain) from your ISP and local network. It does <b>not</b> hide the destination from Cloudflare (VLESS carries it), change your exit IP, or make you anonymous.</div>
+      <div class="notice warn">ECH requires a <b>custom domain on Cloudflare attached to the edge Worker</b>, with Cloudflare ECH enabled. <span class="mono">workers.dev</span> and IP-literal addresses cannot use ECH. Keep a non-ECH node as fallback.</div>
+      <ol style="margin:0;padding-inline-start:20px;line-height:1.9">
+        <li>Cloudflare dashboard → Workers &amp; Pages → edge Worker → <b>Settings → Domains &amp; Routes → Add custom domain</b>, e.g. <span class="mono">cdn.example.com</span>. Wait for the certificate.</li>
+        <li>Cloudflare dashboard → SSL/TLS → Edge Certificates → <b>Encrypted Client Hello (ECH)</b> → On.</li>
+        <li>Panel → <b>Network → My domains (for ECH)</b>: add the domain, set ECH <b>On</b>, save, then <b>Fetch ECH</b>. It must show <b>stored</b>.</li>
+        <li><b>Servers → Edit</b>: address mode <b>My own domain</b>, address and camouflage domain = <span class="mono">cdn.example.com</span>, port 443. Open Advanced settings: check <b>ECH</b>, set <b>ECH server name</b>, keep the fetched <b>ECH config</b>.</li>
+        <li>Save, publish, refresh the subscription. Xray JSON gets <span class="mono">echConfigList</span>; sing-box gets <span class="mono">tls.ech</span>; Clash gets <span class="mono">ech-opts</span>; the VLESS link gets <span class="mono">&amp;ech=</span>.</li>
+      </ol>
+      <div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>Client</th><th>ECH support</th></tr></thead><tbody>
+        <tr><td>Xray / v2rayNG (recent)</td><td>Yes, with the stored ECH config or HTTPS RR via DoH.</td></tr>
+        <tr><td>sing-box 1.13+</td><td>Yes; uses <span class="mono">query_server_name</span>.</td></tr>
+        <tr><td>Mihomo 1.19.20+</td><td>Yes; uses <span class="mono">ech-opts</span>.</td></tr>
+        <tr><td>Older clients / Shadowrocket</td><td>Limited or no ECH; use a non-ECH node.</td></tr>
+      </tbody></table></div>
+      <div class="notice" style="margin-top:12px"><b>Verify:</b> <span class="mono">dig +short HTTPS cdn.example.com</span> must include <span class="mono">ech=</span>. If handshakes start failing later, the ECH config rotated: click <b>Fetch ECH</b> again and republish. ECH does not hide the destination SNI from Cloudflare; destination ECH is separate and depends on the website.</div>
+    </div>
+
+    <div class="panel" id="guide-dpi">
+      <div class="panel-head"><h2>6 · DPI, ISP and looking normal</h2></div>
+      <div class="notice info"><b>What the ISP sees:</b> TLS to Cloudflare (the front door / clean IP). <b>What the website sees:</b> the Worker's Cloudflare exit, or your main-exit proxy IP. <b>What Cloudflare sees:</b> the connection, destination metadata and volume.</div>
+      <div class="table-wrap"><table><thead><tr><th>Goal</th><th>Do</th><th>Cost / caveat</th></tr></thead><tbody>
+        <tr><td>Look like a normal HTTPS site</td><td>Custom domain, cover page, 404 page, port 443, ALPN http/1.1</td><td>Workers.dev is easier to fingerprint; a domain needs DNS/cert.</td></tr>
+        <tr><td>Hide the Worker SNI from the ISP</td><td>ECH (section 5)</td><td>Needs a custom domain and client support; Cloudflare still sees metadata.</td></tr>
+        <tr><td>Survive ClientHello blocking</td><td>Fragment <b>Medium</b> or <b>High</b> only if needed</td><td>Slower handshake; turn it off when not blocked.</td></tr>
+        <tr><td>Hide DNS</td><td>DoH in the client and the panel's DoH budget</td><td>Plain DNS leaks domains; some networks block public DoH.</td></tr>
+        <tr><td>Stop QUIC leaks</td><td>Block QUIC/UDP in the client</td><td>Chrome falls back to TCP; some apps may need TCP-only.</td></tr>
+        <tr><td>Change the exit IP</td><td>SOCKS5/HTTP main exit (section 4)</td><td>Cloudflare still sees the connection; Google may still identify your account.</td></tr>
+      </tbody></table></div>
+      <div class="notice warn" style="margin-top:12px"><b>Do not expect anonymity.</b> Cookies, accounts, WebRTC, browser fingerprints and time zone can identify you even with a perfect IP. Use a separate browser profile if that matters, and do not log into personal accounts.</div>
+      <div class="notice" style="margin-top:12px">Keep volume low, do not resell or run a public proxy, and use a separate Cloudflare account. Cloudflare may throttle or suspend accounts for undue burden. See the Developer Platform terms.</div>
+    </div>
+
+    <div class="panel" id="guide-security">
+      <div class="panel-head"><h2>7 · Security checklist</h2></div>
+      <div style="display:grid;gap:8px;line-height:1.8">
+        <div>✓ Strong, unique panel password; change it in <b>Setup → Password</b> and never reuse it.</div>
+        <div>✓ Panel link contains the hidden path — treat it like a password.</div>
+        <div>✓ Keep node UUIDs, subscription tokens and the secret path out of screenshots, issues and chats.</div>
+        <div>✓ Rotate a user's token from <b>Users</b> if it leaks; disable or delete the user instead of sharing an account.</div>
+        <div>✓ Use a separate Cloudflare account and 2FA; use scoped API tokens, never a global key.</div>
+        <div>✓ Keep the repo and Wrangler current; run <span class="mono">bash install.sh --doctor</span> after changes.</div>
+        <div>✓ Back up with <b>Setup → Export all</b>; secrets are not in the backup, keep them in a password manager.</div>
+        <div>✓ If you use main-exit proxies, prefer SOCKS5 with authentication; a Raw ProxyIP VPS is publicly reachable — patch it and monitor it.</div>
+        <div>✓ Do not publish the panel path, UUIDs or <span class="mono">vless://</span> links with the UUID visible.</div>
+      </div>
+    </div>
+
+    <div class="panel" id="guide-limits">
+      <div class="panel-head"><h2>8 · Stability and limits</h2></div>
+      <div class="table-wrap"><table><thead><tr><th>Limit</th><th>Free</th><th>What to do</th></tr></thead><tbody>
+        <tr><td>Requests/day</td><td>100,000</td><td>One WebSocket = one request. Reconnects count. Wait for UTC reset or upgrade.</td></tr>
+        <tr><td>CPU per request</td><td>10 ms</td><td>Lower throughput, avoid unnecessary fragment/ECH, or move to Paid.</td></tr>
+        <tr><td>Subrequests</td><td>50 (1,000 internal)</td><td>The DoH budget (default 40) closes with <b>1001</b> so the client reconnects cleanly. On Paid set 0 or a high number.</td></tr>
+        <tr><td>Simultaneous connections</td><td>6 while waiting for headers</td><td>Keep the app's connection count sane; avoid parallel scans.</td></tr>
+      </tbody></table></div>
+      <div class="notice" style="margin-top:12px"><b>Clean 1001 close:</b> the DoH budget was reached; this is designed. Enable auto-reconnect in the client. <b>1027:</b> daily request limit. <b>1102:</b> CPU limit. <b>1101:</b> Worker startup error — redeploy the current release and run the doctor.</div>
+      <div class="notice" style="margin-top:12px"><b>Do not over-generate.</b> Each selected IP becomes an outbound; each matrix entry becomes a server. Keep the profile to what you need — larger configs are slower to import and easier to break on old phones.</div>
+    </div>
+
+    <div class="panel" id="guide-trouble">
+      <div class="panel-head"><h2>9 · Troubleshooting</h2></div>
+      <div class="table-wrap"><table><thead><tr><th>Symptom</th><th>Most likely cause</th><th>Fix</th></tr></thead><tbody>
+        <tr><td>TLS handshake failure</td><td>Main exit is a Raw ProxyIP that only fronts some SNI names; stale ECH config; wrong SNI/domain</td><td>Switch the main exit to a working SOCKS5/HTTP proxy; re-fetch ECH; check the domain and certificate.</td></tr>
+        <tr><td>Google fails, other sites work</td><td>QUIC not blocked, or a Raw ProxyIP that rejects Google</td><td>Block QUIC/UDP; use a real SOCKS5/HTTP exit, not a CF-only ProxyIP.</td></tr>
+        <tr><td>example.com fails</td><td>It is Cloudflare-hosted; Workers cannot dial Cloudflare directly</td><td>Expected. Use a ProxyIP/NAT64 or test another site.</td></tr>
+        <tr><td>Website says Cloudflare IP</td><td>No main exit, or the “exit” is a Cloudflare clean IP</td><td>Enable a real SOCKS5/HTTP main exit; check <span class="mono">api.ipify.org</span>.</td></tr>
+        <tr><td>Panel 404</td><td>Wrong hidden path or old link</td><td>Use the path in your registry; never guess it.</td></tr>
+        <tr><td>Subscription does not update</td><td>User disabled/expired, token rotated, or not published</td><td>Check Users, Publish, then refresh the subscription.</td></tr>
+        <tr><td>Deleted server still works</td><td>Fixed in 1.13.3; old client may hold an open tunnel briefly</td><td>Update the panel/edge; a live tunnel closes within seconds. Refresh the client.</td></tr>
+        <tr><td>UDP / calls / games fail</td><td>CVS relays TCP and DNS/53 only</td><td>Use a UDP-capable VPS for those; keep QUIC blocked.</td></tr>
+        <tr><td>ECH warning / no ECH</td><td>No custom domain, ECH off at Cloudflare, or no <span class="mono">ech=</span> record</td><td>Attach the domain, enable ECH, Fetch ECH, re-save the node.</td></tr>
+        <tr><td>Slow</td><td>High fragmentation, far clean IP, Free-plan CPU, too many nodes</td><td>Use fragment off, Best Ping, fewer nodes, or Workers Paid.</td></tr>
+      </tbody></table></div>
+    </div>
+
+    <div class="panel" id="guide-verify">
+      <div class="panel-head"><h2>10 · Verify</h2></div>
+      <div class="notice info">Replace the placeholders. Never paste a real UUID or secret path into a public page.</div>
+      ${codeBlock('guide-verify-commands', verification)}
+      <div class="notice" style="margin-top:12px"><b>Expected:</b> cover <span class="mono">200</span>, clean IP <span class="mono">200</span>, WebSocket <span class="mono">101</span>, doctor healthy. Then in the client open Google/GitHub; do not use example.com.</div>
+    </div>
+
+    <div class="panel" id="guide-cannot">
+      <div class="panel-head"><h2>11 · What cannot work</h2></div>
+      <div class="stack" style="line-height:1.9">
+        <div>• UDP except DNS on port 53 (answered through DoH): no QUIC, WireGuard, Telegram calls, games or UDP torrents.</div>
+        <div>• No residential or stable exit IP from Cloudflare itself; a main-exit proxy/VPS is required for that.</div>
+        <div>• No anonymity from Cloudflare: it sees the connection and destination metadata. ECH only hides the outer Worker SNI from your ISP.</div>
+        <div>• Trojan is not available on the edge (it broke Worker startup); use VLESS.</div>
+        <div>• No multi-hop proxy chain; one upstream per server. Use a VPS for a real chain.</div>
+        <div>• No guarantee that a third-party proxy or clean IP works; test it first.</div>
+        <div>• No guarantee of bypassing every block; network conditions and Cloudflare limits still apply.</div>
+      </div>
     </div>`;
 }
 
