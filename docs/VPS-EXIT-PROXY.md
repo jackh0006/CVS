@@ -345,10 +345,10 @@ sudo bash /root/repair-squid-auth.sh --port 7443 --user MHH06
 ```
 
 It stops **only Squid and its auth helpers**, kills whatever owns the port,
-creates the system user, tries PAM authentication, falls back to an NCSA
-SHA-512 password file only if PAM fails, starts Squid, tests locally with
-`--noproxy '*' --proxy-user`, and saves the credentials to
-`/root/cvs-exit-proxy.txt` (0600).
+creates the system user, writes a SHA-512 NCSA password file for both the
+exact and lowercase username, sets `auth_param basic casesensitive on`, starts
+Squid, tests locally with `--noproxy '*' --proxy-user`, and saves the
+credentials to `/root/cvs-exit-proxy.txt` (0600).
 
 If you want a completely clean port:
 
