@@ -1,11 +1,11 @@
 {
   "name": "cvs",
-  "version": "1.17.0",
+  "version": "1.18.1",
   "private": true,
   "type": "module",
   "description": "CVS \u2014 a private VLESS-over-Cloudflare-Workers relay with a secure control panel and a one-command installer.",
   "scripts": {
-    "test": "node --test tests/vless.test.js tests/ip.test.js tests/compile.test.js tests/network.test.js tests/dns.test.js tests/dns-relay.test.js tests/doh-budget.test.js tests/resolvers.test.js tests/profiles.test.js tests/stability.test.js tests/sessions.test.js tests/security.test.js tests/xss.test.js tests/installer.test.js tests/installer-flow.test.js tests/branding.test.js tests/bundle.test.js tests/ui.test.js tests/edge-runtime.test.js",
+    "test": "node --test tests/vless.test.js tests/ip.test.js tests/compile.test.js tests/network.test.js tests/dns.test.js tests/dns-relay.test.js tests/doh-budget.test.js tests/resolvers.test.js tests/profiles.test.js tests/stability.test.js tests/sessions.test.js tests/security.test.js tests/xss.test.js tests/warp.test.js tests/installer.test.js tests/installer-flow.test.js tests/branding.test.js tests/bundle.test.js tests/ui.test.js tests/edge-runtime.test.js",
     "install:cf": "node scripts/install.mjs",
     "deploy:edge": "npx --yes wrangler@4.70.0 deploy --config apps/edge/wrangler.generated.toml",
     "deploy:panel": "npx --yes wrangler@4.70.0 deploy --config apps/panel/wrangler.generated.toml",
