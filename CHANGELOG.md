@@ -2,6 +2,45 @@
 
 All notable changes are documented here.
 
+## Unreleased — Windows HTTP CONNECT exit
+
+### New: native Windows installer
+
+`scripts/windows-http-proxy.ps1` installs Gost as the `CVSHTTP` Windows service
+on TCP 7443 with HTTP CONNECT and Basic auth, opens Windows Firewall, adds a
+Defender exclusion for `C:\cvs-proxy`, restarts on crash, and tests locally.
+It is the Windows counterpart of the Squid setup and needs only RDP (no SSH).
+
+### Verified on the real Windows VPS
+
+- External Google `204`, GitHub `200`, exit IP `136.148.77.245`.
+- Wrong or missing credentials return `407`.
+- Plain HTTP through the proxy returns `200`.
+- Service is Automatic and running; the listener is `0.0.0.0:7443`.
+- The panel has a **Windows HTTP** upstream and the node’s main exit was
+  verified end-to-end through the Cloudflare edge (client exit IP changed from
+  the Linux VPS to the Windows VPS).
+
+## 1.16.4 — 2026-12-03
+
+### Fixed: installers no longer stop the other proxy
+
+`setup-exit-proxy.sh` stopped both Squid and Dante before checking the port.
+Installing SOCKS5 therefore stopped the working HTTP proxy (and vice versa).
+It now stops only the service being replaced.
+
+### Verified on a real VPS
+
+- HTTP CONNECT (Squid, port 7443): external `204` for Google, `200` for GitHub,
+  exit IP is the VPS.
+- SOCKS5 (Dante, port 20000): external `204` for Google, `200` for GitHub.
+- Installing SOCKS5 left Squid and HAProxy running; HAProxy on 10443 untouched.
+- The panel now has a **VPS SOCKS5** entry next to the HTTP entry.
+
+The repair script now uses a SHA-512 NCSA file with
+`auth_param basic casesensitive on` and both the exact and lowercase username,
+because PAM could not verify the shadow hash as the `proxy` user.
+
 ## 1.16.3 — 2026-12-03
 
 ### Fixed: Squid lowercased the proxy username
