@@ -108,7 +108,7 @@ authers:
   - username: $User
     password: $Pass
 "@
-if ($LowerUser -ne $User) {
+if ($LowerUser -cne $User) {
     $yaml += "`n  - username: $LowerUser`n    password: $Pass`n"
 }
 Set-Content -Path $Config -Value $yaml -Encoding ASCII
@@ -140,7 +140,7 @@ Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinu
 
 Write-Host 'Local HTTP CONNECT test (expect 204):'
 $testUsers = @($User)
-if ($LowerUser -ne $User) { $testUsers += $LowerUser }
+if ($LowerUser -cne $User) { $testUsers += $LowerUser }
 foreach ($testUser in $testUsers) {
     curl.exe --noproxy "*" -s -o NUL -w "LOCAL_HTTP[$testUser]=%{http_code}`n" --proxy "http://127.0.0.1:$Port" --proxy-user "${testUser}:${Pass}" "https://www.google.com/generate_204"
 }
