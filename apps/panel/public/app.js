@@ -2,14 +2,15 @@
 import { escapeHtml as esc } from './escape.js';
 import { df, nf, t } from './i18n.js';
 
-const VERSION = '1.16.3';
+const VERSION = '1.17.0';
 const BASE = location.pathname.replace(/\/index\.html$/, '').replace(/\/+$/, '');
 const root = document.getElementById('app');
 const app = {
   S: null, META: null, view: 'dashboard', edit: null, dirty: false,
   linkNodeId: null, linkArtifacts: null, linkWarnings: [],
   sessions: [], sessionTimer: null, usage: null, usageTimer: null,
-  online: true, palette: false, menuOpen: false, warnings: []
+  online: true, palette: false, menuOpen: false, warnings: [],
+  vpn: null, vpnLoading: false, vpnError: '', vpnUserId: ''
 };
 
 const UI_KEY = 'cvs-ui';
@@ -266,6 +267,7 @@ function pageTitle() {
     dashboard: t('nav.home'),
     nodes: t('nav.servers'),
     users: t('nav.users'),
+    vpn: t('nav.vpn'),
     addresses: t('nav.network'),
     settings: t('nav.setup'),
     sessions: t('nav.sessions'),
@@ -291,6 +293,7 @@ function paletteCommands() {
     { label: t('nav.home'), view: 'dashboard' },
     { label: t('nav.servers'), view: 'nodes' },
     { label: t('nav.users'), view: 'users' },
+    { label: t('nav.vpn'), view: 'vpn' },
     { label: t('nav.network'), view: 'addresses' },
     { label: t('nav.setup'), view: 'settings' },
     { label: t('nav.sessions'), view: 'sessions' },
@@ -372,6 +375,7 @@ function render() {
         ${navItem('dashboard', 'nav.home', 'grid')}
         ${navItem('nodes', 'nav.servers', 'server', S.nodes.length)}
         ${navItem('users', 'nav.users', 'users', S.users.length)}
+        ${navItem('vpn', 'nav.vpn', 'shield')}
         ${navItem('addresses', 'nav.network', 'globe', S.domains.length + S.ipPools.length + S.upstreams.length)}
         ${navItem('settings', 'nav.setup', 'sliders')}
         ${navItem('sessions', 'nav.sessions', 'eye')}
@@ -427,6 +431,7 @@ function page() {
     case 'link': return renderLink();
     case 'users': return renderUsers();
     case 'user': return renderUserEditor();
+    case 'vpn': return renderVpn();
     case 'addresses': return renderAddresses();
     case 'settings': return renderSettings();
     case 'sessions': return renderSessions();
@@ -886,6 +891,95 @@ function renderUserEditor() {
       </div>
       <div id="form-error" class="form-error"></div>
     </form>`;
+}
+
+async function loadVpn() {
+  app.vpnError = '';
+  try {
+    app.vpn = await api('/vpn');
+  } catch (error) {
+    app.vpnError = error.message;
+    app.vpn = { formats: [], users: [] };
+  }
+  render();
+}
+
+function renderVpn() {
+  if (!app.vpn) {
+    if (!app.vpnLoading) {
+      app.vpnLoading = true;
+      loadVpn().finally(() => { app.vpnLoading = false; });
+    }
+    return `<div class="panel"><div class="empty">Loading VPN profiles…</div></div>`;
+  }
+  if (app.vpnError) {
+    return `<div class="panel">
+      <div class="panel-head"><h2>VPN profiles</h2></div>
+      <div class="notice warn">${esc(app.vpnError)}</div>
+      <div class="btn-row" style="margin-top:12px"><button type="button" class="btn" data-action="vpn-reload">${icon('refresh', 15)} Retry</button></div>
+    </div>`;
+  }
+
+  const users = app.vpn.users || [];
+  if (!users.length) {
+    return `<div class="panel">
+      <div class="panel-head"><h2>VPN profiles</h2></div>
+      <div class="notice warn">No active subscription user. Create one under <b>Users</b> first, then come back.</div>
+    </div>`;
+  }
+
+  const uid = users.some((user) => user.id === app.vpnUserId) ? app.vpnUserId : users[0].id;
+  const link = (format) => `${BASE}/api/vpn/download/${format}${uid ? `?user=${encodeURIComponent(uid)}` : ''}`;
+  const formats = app.vpn.formats || [];
+  const userPicker = users.length > 1
+    ? `<label class="field" style="max-width:420px"><span>Subscription user</span>
+        <select id="vpn-user">${users.map((user) => `<option value="${esc(user.id)}"${user.id === uid ? ' selected' : ''}>${esc(user.name)}</option>`).join('')}</select>
+      </label>`
+    : `<div class="help">Profile user: <b>${esc(users[0].name)}</b></div>`;
+
+  return `<div class="panel">
+    <div class="panel-head"><h2>VPN profiles</h2><span class="spacer"></span>${badge('Cloudflare + SNI', 'ok')}</div>
+    <div class="notice info">
+      <b>WireGuard and OpenVPN Connect cannot carry VLESS through Cloudflare.</b>
+      The official apps use WireGuard UDP or OpenVPN framing, while Cloudflare Workers only relay HTTP/HTTPS/WebSocket.
+      These downloads are the equivalent full-device VPN on <b>sing-box / Xray / Clash</b> in TUN/VPN mode:
+      your ISP still sees Cloudflare on 443 with the normal SNI, and the website sees your selected main exit.
+    </div>
+
+    <div class="table-wrap" style="margin-top:14px">
+      <table>
+        <thead><tr><th>Client</th><th>Through Cloudflare</th><th>Use instead</th></tr></thead>
+        <tbody>
+          <tr><td>WireGuard app</td><td>No — UDP only</td><td>sing-box TUN profile</td></tr>
+          <tr><td>OpenVPN Connect</td><td>No — not HTTPS</td><td>sing-box TUN profile</td></tr>
+          <tr><td>sing-box / Hiddify / NekoBox</td><td>Yes</td><td>Download below</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div style="margin-top:16px">${userPicker}</div>
+    <div style="display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));margin-top:16px">
+      ${formats.map((format) => `<div class="panel" style="padding:16px;margin:0">
+        <div class="panel-head" style="padding:0;margin:0 0 6px"><h3>${esc(format.name)}</h3></div>
+        <div class="help">${esc(format.platform)}</div>
+        <p style="margin:8px 0 14px">${esc(format.note)}</p>
+        <a class="btn primary" href="${esc(link(format.id))}" data-vpn-format="${esc(format.id)}" download>${icon('download', 15)} Download ${esc(format.filename)}</a>
+      </div>`).join('')}
+    </div>
+
+    <div class="panel-head" style="margin-top:22px"><h2>How to use</h2></div>
+    <ol>
+      <li>Download the <b>sing-box</b> profile (recommended) or the profile for your client.</li>
+      <li>Import it into sing-box, Hiddify, NekoBox, v2rayNG or v2rayN.</li>
+      <li>Turn on <b>TUN / VPN mode</b> so all apps use the tunnel.</li>
+      <li>Connect. The app reaches Cloudflare on 443 with the normal SNI, then your selected main exit.</li>
+    </ol>
+
+    <div class="notice">
+      <b>Why no .conf or .ovpn?</b> A real WireGuard/OpenVPN file must point at a server IP, so your ISP would see that VPS IP instead of Cloudflare.
+      Cloudflare Spectrum (paid Enterprise) is the only exception for stock WireGuard/OpenVPN clients.
+    </div>
+  </div>`;
 }
 
 function renderAddresses() {
@@ -1669,7 +1763,7 @@ curl -s --socks5-hostname 127.0.0.1:10808 https://api.ipify.org`;
 
       <div class="notice warn" style="margin-top:12px"><b>Honest limit:</b> SOCKS5/HTTP CONNECT between Cloudflare and the VPS is not TLS-encrypted. The destination HTTPS is end-to-end encrypted, but the proxy handshake and destination host are visible on that hop. Cloudflare already sees the destination. For 443-only maximum stealth, use a Raw ProxyIP SNI relay instead. CVS does not support SOCKS5-over-TLS or HTTP-over-TLS.</div>
       <div class="notice" style="margin-top:12px"><b>Never force a Cloudflare clean IP or a CF-only ProxyIP as the main exit.</b> It will break Google/GitHub with a TLS handshake error. Use a real SOCKS5/HTTP proxy or a real VPS SNI relay.</div>
-      <div class="notice warn" style="margin-top:12px"><b>If Squid returns 407 even though the password looks correct:</b> use the repair script. It stops only Squid, kills the old auth helper, uses PAM (NCSA fallback), starts fresh, and tests with <span class="mono">--noproxy '*' --proxy-user</span>.</div>
+      <div class="notice warn" style="margin-top:12px"><b>If Squid returns 407 even though the password looks correct:</b> use the repair script. It stops only Squid, kills the old auth helper, uses an NCSA SHA-512 file with case-sensitive usernames, starts fresh, and tests with <span class="mono">--noproxy '*' --proxy-user</span>.</div>
       ${codeBlock('guide-vps-repair', `curl -fsSL https://raw.githubusercontent.com/jackh0006/CVS/main/scripts/repair-squid-auth.sh -o /root/repair-squid-auth.sh
 sudo bash /root/repair-squid-auth.sh --port 7443 --user MHH06`)}
       <div class="notice" style="margin-top:12px"><b>Full copy of this guide:</b> <a href="https://github.com/jackh0006/CVS/blob/main/docs/VPS-EXIT-PROXY.md" target="_blank" rel="noreferrer">docs/VPS-EXIT-PROXY.md</a> · <b>Installer:</b> <a href="https://github.com/jackh0006/CVS/blob/main/scripts/setup-exit-proxy.sh" target="_blank" rel="noreferrer">scripts/setup-exit-proxy.sh</a> · <b>Repair:</b> <a href="https://github.com/jackh0006/CVS/blob/main/scripts/repair-squid-auth.sh" target="_blank" rel="noreferrer">scripts/repair-squid-auth.sh</a></div>
@@ -2253,6 +2347,13 @@ async function handleAction(action, el) {
     return;
   }
   if (action === 'reload') { await reload(); return; }
+  if (action === 'vpn-reload') {
+    app.vpn = null;
+    app.vpnError = '';
+    app.vpnLoading = false;
+    render();
+    return;
+  }
   if (action === 'logout') {
     try { await api('/logout', { method: 'POST' }); } catch {}
     app.S = null;
@@ -2624,6 +2725,15 @@ document.addEventListener('keydown', (event) => {
 });
 
 root.addEventListener('change', (event) => {
+  if (event.target.id === 'vpn-user') {
+    app.vpnUserId = event.target.value;
+    document.querySelectorAll('[data-vpn-format]').forEach((anchor) => {
+      const target = new URL(anchor.getAttribute('href'), location.origin);
+      target.searchParams.set('user', app.vpnUserId);
+      anchor.setAttribute('href', target.pathname + target.search);
+    });
+    return;
+  }
   if (event.target.id === 'ip-pick') {
     const input = document.getElementById('address-value');
     if (input && event.target.value) input.value = event.target.value;
