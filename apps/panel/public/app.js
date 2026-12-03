@@ -2,7 +2,7 @@
 import { escapeHtml as esc } from './escape.js';
 import { df, nf, t } from './i18n.js';
 
-const VERSION = '1.17.0';
+const VERSION = '1.18.1';
 const BASE = location.pathname.replace(/\/index\.html$/, '').replace(/\/+$/, '');
 const root = document.getElementById('app');
 const app = {
@@ -904,6 +904,60 @@ async function loadVpn() {
   render();
 }
 
+function renderWarpSection(warp) {
+  const endpoints = (warp.endpoints || []).join('\n');
+  const upstreams = warp.upstreams || [];
+  const hasAccount = Boolean(warp.hasAccount);
+  const wowReady = Boolean(warp.wowAvailable);
+  const firstUpstream = upstreams[0]?.id || '';
+  const chainLink = (kind) => `${BASE}/api/warp/download/${kind}${firstUpstream ? `?upstream=${encodeURIComponent(firstUpstream)}` : ''}`;
+  const card = (title, subtitle, note, href, attrs = '') => `<div class="panel" style="padding:16px;margin:0">
+    <div class="panel-head" style="padding:0;margin:0 0 6px"><h3>${esc(title)}</h3></div>
+    <div class="help">${esc(subtitle)}</div>
+    <p style="margin:8px 0 14px">${esc(note)}</p>
+    <a class="btn primary" href="${esc(href)}"${attrs} download>${icon('download', 15)} Download</a>
+  </div>`;
+  const chainCard = (kind, title, note) => card(title, 'sing-box / Hiddify / NekoBox', note, chainLink(kind), ` data-warp-exit-kind="${esc(kind)}"`);
+
+  const cards = hasAccount ? `
+    <div style="display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));margin-top:16px">
+      ${card('WireGuard .conf', 'WireGuard app', 'Direct Cloudflare WARP. Standard WireGuard; no proxy chaining. Import the .conf files from the ZIP.', `${BASE}/api/warp/download/wireguard`)}
+      ${card('WARP Pro / AmneziaWG', 'AmneziaVPN / WG Tunnel', 'WARP with AmneziaWG noise for networks that block plain WARP. The standard WireGuard app cannot use these fields.', `${BASE}/api/warp/download/amnezia`)}
+      ${card('sing-box WARP', 'sing-box / Hiddify / NekoBox', 'Direct WARP with TUN/VPN mode. Uses the fastest configured WARP endpoint.', `${BASE}/api/warp/download/singbox`)}
+      ${wowReady ? card('sing-box WARP-on-WARP', 'sing-box / Hiddify / NekoBox', 'WARP carried inside another WARP tunnel. Uses the second WARP account; useful when the first endpoint is filtered.', `${BASE}/api/warp/download/singbox-wow`) : `<div class="notice warn">WARP-on-WARP needs two accounts. Press <b>Generate / refresh WARP accounts</b>.</div>`}
+      ${upstreams.length ? chainCard('singbox-exit', 'WARP + HTTP/SOCKS exit', 'WARP is the transport; the selected HTTP or SOCKS5 proxy is the final exit. TCP only; UDP is blocked for stability.') : '<div class="notice warn">Add an HTTP or SOCKS5 upstream under <b>Network</b> to create a proxy-exit profile.</div>'}
+      ${upstreams.length && wowReady ? chainCard('singbox-wow-exit', 'WARP-on-WARP + HTTP/SOCKS exit', 'WARP-on-WARP transport, then the selected proxy exit. TCP only.') : ''}
+    </div>` : '';
+
+  return `<div class="panel">
+    <div class="panel-head"><h2>Cloudflare WARP / WireGuard</h2><span class="spacer"></span>${badge(hasAccount ? `${warp.accountCount} account${warp.accountCount === 1 ? '' : 's'}` : 'No account', hasAccount ? 'ok' : 'warn')}</div>
+    <div class="notice info">
+      <b>WARP is Cloudflare’s free WireGuard tunnel.</b> It is separate from the VLESS path:
+      the device connects directly to a Cloudflare WARP endpoint, so the ISP sees a Cloudflare IP (WireGuard UDP, no HTTPS SNI),
+      and the website sees the WARP exit. It does <b>not</b> use your VPS or your panel main exit.
+      For a proxy exit, use the sing-box WARP + HTTP/SOCKS profiles.
+    </div>
+    <div class="notice warn" style="margin-top:10px">
+      <b>Proxy exit is TCP-only.</b> HTTP CONNECT cannot carry UDP. The generated sing-box profile blocks QUIC/UDP, so apps fall back to TCP.
+      OpenVPN Connect and the standard WireGuard app cannot chain to an HTTP/SOCKS proxy; those profiles are for sing-box/Hiddify/NekoBox.
+    </div>
+    <div class="btn-row" style="margin-top:14px">
+      <button type="button" class="btn primary" data-action="warp-generate">${icon('key', 15)} ${hasAccount ? 'Refresh' : 'Generate'} WARP accounts</button>
+      <span class="help">${hasAccount ? `Two accounts are used for WARP-on-WARP. Created ${esc(fmt(warp.createdAt) || '—')}.` : 'Registers two free WARP accounts with Cloudflare.'}</span>
+    </div>
+    <label class="field" style="margin-top:14px"><span>WARP endpoints (one per line)</span>
+      <textarea id="warp-endpoints" rows="3" spellcheck="false" placeholder="162.159.192.1:2408">${esc(endpoints)}</textarea>
+      <span class="help">Default: <span class="mono">162.159.192.1:2408</span>. Replace with scanned Cloudflare WARP endpoints for your ISP. Multiple endpoints are load-balanced by latency in sing-box.</span>
+    </label>
+    <div class="btn-row"><button type="button" class="btn small" data-action="warp-save">${icon('check', 14)} Save endpoints</button></div>
+    ${upstreams.length ? `<label class="field" style="max-width:420px;margin-top:14px"><span>Proxy exit for WARP + proxy profiles</span>
+      <select id="warp-exit">${upstreams.map((upstream) => `<option value="${esc(upstream.id)}">${esc(upstream.name)} — ${esc(upstream.type)} — ${esc(upstream.host)}:${upstream.port}</option>`).join('')}</select>
+      <span class="help">HTTP and SOCKS5 upstreams from Network. These profiles use the proxy as the final exit and block UDP.</span>
+    </label>` : ''}
+    ${cards}
+  </div>`;
+}
+
 function renderVpn() {
   if (!app.vpn) {
     if (!app.vpnLoading) {
@@ -920,11 +974,12 @@ function renderVpn() {
     </div>`;
   }
 
+  const warpSection = renderWarpSection(app.vpn.warp || {});
   const users = app.vpn.users || [];
   if (!users.length) {
-    return `<div class="panel">
-      <div class="panel-head"><h2>VPN profiles</h2></div>
-      <div class="notice warn">No active subscription user. Create one under <b>Users</b> first, then come back.</div>
+    return `${warpSection}<div class="panel" style="margin-top:16px">
+      <div class="panel-head"><h2>VLESS / Cloudflare profiles</h2></div>
+      <div class="notice warn">No active subscription user. Create one under <b>Users</b> first to download VLESS profiles.</div>
     </div>`;
   }
 
@@ -937,26 +992,13 @@ function renderVpn() {
       </label>`
     : `<div class="help">Profile user: <b>${esc(users[0].name)}</b></div>`;
 
-  return `<div class="panel">
-    <div class="panel-head"><h2>VPN profiles</h2><span class="spacer"></span>${badge('Cloudflare + SNI', 'ok')}</div>
+  return `${warpSection}<div class="panel" style="margin-top:16px">
+    <div class="panel-head"><h2>VLESS / Cloudflare profiles</h2><span class="spacer"></span>${badge('Cloudflare + SNI', 'ok')}</div>
     <div class="notice info">
-      <b>WireGuard and OpenVPN Connect cannot carry VLESS through Cloudflare.</b>
-      The official apps use WireGuard UDP or OpenVPN framing, while Cloudflare Workers only relay HTTP/HTTPS/WebSocket.
-      These downloads are the equivalent full-device VPN on <b>sing-box / Xray / Clash</b> in TUN/VPN mode:
-      your ISP still sees Cloudflare on 443 with the normal SNI, and the website sees your selected main exit.
+      <b>These are the Cloudflare Worker profiles.</b>
+      They keep the ISP on Cloudflare 443 with the normal SNI, then use your selected main exit.
+      The official WireGuard and OpenVPN apps cannot carry VLESS; use sing-box/Xray/Clash for this path.
     </div>
-
-    <div class="table-wrap" style="margin-top:14px">
-      <table>
-        <thead><tr><th>Client</th><th>Through Cloudflare</th><th>Use instead</th></tr></thead>
-        <tbody>
-          <tr><td>WireGuard app</td><td>No — UDP only</td><td>sing-box TUN profile</td></tr>
-          <tr><td>OpenVPN Connect</td><td>No — not HTTPS</td><td>sing-box TUN profile</td></tr>
-          <tr><td>sing-box / Hiddify / NekoBox</td><td>Yes</td><td>Download below</td></tr>
-        </tbody>
-      </table>
-    </div>
-
     <div style="margin-top:16px">${userPicker}</div>
     <div style="display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));margin-top:16px">
       ${formats.map((format) => `<div class="panel" style="padding:16px;margin:0">
@@ -966,7 +1008,6 @@ function renderVpn() {
         <a class="btn primary" href="${esc(link(format.id))}" data-vpn-format="${esc(format.id)}" download>${icon('download', 15)} Download ${esc(format.filename)}</a>
       </div>`).join('')}
     </div>
-
     <div class="panel-head" style="margin-top:22px"><h2>How to use</h2></div>
     <ol>
       <li>Download the <b>sing-box</b> profile (recommended) or the profile for your client.</li>
@@ -974,10 +1015,9 @@ function renderVpn() {
       <li>Turn on <b>TUN / VPN mode</b> so all apps use the tunnel.</li>
       <li>Connect. The app reaches Cloudflare on 443 with the normal SNI, then your selected main exit.</li>
     </ol>
-
     <div class="notice">
-      <b>Why no .conf or .ovpn?</b> A real WireGuard/OpenVPN file must point at a server IP, so your ISP would see that VPS IP instead of Cloudflare.
-      Cloudflare Spectrum (paid Enterprise) is the only exception for stock WireGuard/OpenVPN clients.
+      <b>Why no .ovpn?</b> OpenVPN Connect cannot use Cloudflare. A real .ovpn must point at a server IP, so the ISP would see that IP.
+      The WARP .conf above is direct Cloudflare WARP, not your VPS. For your own VPS exit with Cloudflare + SNI, use the VLESS profiles.
     </div>
   </div>`;
 }
@@ -2354,6 +2394,32 @@ async function handleAction(action, el) {
     render();
     return;
   }
+  if (action === 'warp-generate') {
+    try {
+      el.disabled = true;
+      await api('/warp/accounts', { method: 'POST', body: {} });
+      toast('WARP accounts generated.');
+      app.vpn = null;
+      render();
+    } catch (error) {
+      el.disabled = false;
+      toast(error.message, 'err');
+    }
+    return;
+  }
+  if (action === 'warp-save') {
+    const field = document.getElementById('warp-endpoints');
+    const endpoints = String(field?.value || '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    try {
+      await api('/warp/settings', { method: 'POST', body: { endpoints } });
+      toast('WARP endpoints saved.');
+      app.vpn = null;
+      render();
+    } catch (error) {
+      toast(error.message, 'err');
+    }
+    return;
+  }
   if (action === 'logout') {
     try { await api('/logout', { method: 'POST' }); } catch {}
     app.S = null;
@@ -2725,6 +2791,14 @@ document.addEventListener('keydown', (event) => {
 });
 
 root.addEventListener('change', (event) => {
+  if (event.target.id === 'warp-exit') {
+    const upstream = event.target.value;
+    document.querySelectorAll('[data-warp-exit-kind]').forEach((anchor) => {
+      const kind = anchor.getAttribute('data-warp-exit-kind');
+      anchor.setAttribute('href', `${BASE}/api/warp/download/${encodeURIComponent(kind)}?upstream=${encodeURIComponent(upstream)}`);
+    });
+    return;
+  }
   if (event.target.id === 'vpn-user') {
     app.vpnUserId = event.target.value;
     document.querySelectorAll('[data-vpn-format]').forEach((anchor) => {
