@@ -10,6 +10,8 @@ import {
   validateState
 } from '../../../packages/shared/src/schema.js';
 import { buildEdgeConfig, buildNodeArtifacts, revokedPaths, subscriptionBody } from '../../../packages/shared/src/compile.js';
+import { createWarpAccount, defaultWarpSettings, normalizeWarpSettings, publicWarpSettings, buildWarpConf, buildWarpSingbox, buildWarpWowSingbox } from '../../../packages/shared/src/warp.js';
+import { zipStore } from '../../../packages/shared/src/zip.js';
 import { isIpLiteral, isPrivateIp, isValidHostname } from '../../../packages/shared/src/cf-ranges.js';
 import {
   clearCookie,
@@ -398,6 +400,44 @@ const VPN_FORMATS = [
   }
 ];
 const VPN_FORMAT_IDS = new Set(VPN_FORMATS.map((format) => format.id));
+const WARP_SETTINGS_KEY = 'warp:settings';
+const WARP_ACCOUNTS_KEY = 'warp:accounts';
+const WARP_LAST_GENERATE_KEY = 'warp:lastGenerate';
+
+async function loadWarpSettings(env) {
+  const stored = await env.CVS_KV.get(WARP_SETTINGS_KEY, 'json').catch(() => null);
+  return normalizeWarpSettings(stored || defaultWarpSettings());
+}
+
+async function loadWarpAccounts(env) {
+  const stored = await env.CVS_KV.get(WARP_ACCOUNTS_KEY, 'json').catch(() => null);
+  return Array.isArray(stored)
+    ? stored.filter((account) => account && account.privateKey && account.peerPublicKey && account.ipv6)
+    : [];
+}
+
+function warpPublicMeta(state, settings, accounts) {
+  return {
+    hasAccount: accounts.length > 0,
+    accountCount: accounts.length,
+    wowAvailable: accounts.length > 1,
+    endpoints: settings.endpoints,
+    dns: settings.dns,
+    mtu: settings.mtu,
+    keepalive: settings.keepalive,
+    pro: settings.pro,
+    createdAt: accounts[0]?.createdAt || '',
+    upstreams: (state.upstreams || [])
+      .filter((upstream) => upstream.type === 'http' || upstream.type === 'socks5')
+      .map((upstream) => ({
+        id: upstream.id,
+        name: upstream.name,
+        type: upstream.type,
+        host: upstream.host,
+        port: upstream.port
+      }))
+  };
+}
 
 async function handleApi(request, env, sub, url) {
   const method = request.method.toUpperCase();
@@ -735,10 +775,12 @@ async function handleApi(request, env, sub, url) {
   if (sub === 'vpn' && method === 'GET') {
     const state = await loadState(env);
     const users = activeUsers(state);
+    const [warpSettings, warpAccounts] = await Promise.all([loadWarpSettings(env), loadWarpAccounts(env)]);
     return json({
       formats: VPN_FORMATS,
       users: users.map((user) => ({ id: user.id, name: user.name })),
-      edgeHost: state.settings.edgeHost || ''
+      edgeHost: state.settings.edgeHost || '',
+      warp: warpPublicMeta(state, warpSettings, warpAccounts)
     });
   }
 
@@ -761,6 +803,112 @@ async function handleApi(request, env, sub, url) {
         'content-disposition': `attachment; filename="${fileName}"`
       }
     });
+  }
+
+  if (sub === 'warp/accounts' && method === 'POST') {
+    const last = Number(await env.CVS_KV.get(WARP_LAST_GENERATE_KEY)) || 0;
+    if (Date.now() - last < 30000) {
+      return json({ error: 'Wait a few seconds before generating another WARP account.' }, 429);
+    }
+    const accounts = [await createWarpAccount()];
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      accounts.push(await createWarpAccount());
+    } catch {
+      // One account is enough for direct WARP and proxy exits. WoW can be
+      // retried after the 30-second cooldown.
+    }
+    await env.CVS_KV.put(WARP_ACCOUNTS_KEY, JSON.stringify(accounts));
+    await env.CVS_KV.put(WARP_LAST_GENERATE_KEY, String(Date.now()));
+    const state = await loadState(env);
+    const settings = await loadWarpSettings(env);
+    return json({
+      ok: true,
+      accounts: accounts.map((account) => ({ id: account.id, ipv6: account.ipv6, createdAt: account.createdAt })),
+      warp: warpPublicMeta(state, settings, accounts)
+    });
+  }
+
+  if (sub === 'warp/settings' && method === 'POST') {
+    const body = await readJson(request);
+    const settings = normalizeWarpSettings(body);
+    await env.CVS_KV.put(WARP_SETTINGS_KEY, JSON.stringify(settings));
+    return json({ ok: true, warp: publicWarpSettings(settings) });
+  }
+
+  if (sub.startsWith('warp/download/') && method === 'GET') {
+    const kind = sub.slice('warp/download/'.length).toLowerCase();
+    const accounts = await loadWarpAccounts(env);
+    if (!accounts.length) return json({ error: 'Generate a WARP account first.' }, 409);
+    const settings = await loadWarpSettings(env);
+    const account = accounts[0];
+
+    if (kind === 'wireguard' || kind === 'amnezia') {
+      const pro = kind === 'amnezia';
+      const files = settings.endpoints.map((endpoint, index) => ({
+        name: `cvs-warp${pro ? '-pro' : ''}-${index + 1}.conf`,
+        data: buildWarpConf(account, endpoint, settings, pro)
+      }));
+      return new Response(zipStore(files), {
+        headers: {
+          ...BASE_HEADERS,
+          'content-type': 'application/zip',
+          'content-disposition': `attachment; filename="cvs-warp-${pro ? 'pro-amnezia' : 'wireguard'}-conf.zip"`
+        }
+      });
+    }
+
+    if (kind === 'singbox') {
+      const config = buildWarpSingbox(account, settings.endpoints, settings, null);
+      return new Response(JSON.stringify(config, null, 2), {
+        headers: {
+          ...BASE_HEADERS,
+          'content-type': 'application/json; charset=utf-8',
+          'content-disposition': 'attachment; filename="cvs-warp-singbox.json"'
+        }
+      });
+    }
+
+    if (kind === 'singbox-wow') {
+      if (accounts.length < 2) return json({ error: 'WARP-on-WARP needs two WARP accounts. Generate accounts again.' }, 409);
+      const config = buildWarpWowSingbox(accounts, settings.endpoints, settings, null);
+      return new Response(JSON.stringify(config, null, 2), {
+        headers: {
+          ...BASE_HEADERS,
+          'content-type': 'application/json; charset=utf-8',
+          'content-disposition': 'attachment; filename="cvs-warp-wow-singbox.json"'
+        }
+      });
+    }
+
+    if (kind === 'singbox-exit' || kind === 'singbox-wow-exit') {
+      const state = await loadState(env);
+      const upstream = state.upstreams.find((item) => item.id === (url.searchParams.get('upstream') || ''));
+      if (!upstream || (upstream.type !== 'http' && upstream.type !== 'socks5')) {
+        return json({ error: 'Choose an HTTP or SOCKS5 upstream first.' }, 400);
+      }
+      const exit = {
+        type: upstream.type,
+        host: upstream.host,
+        port: upstream.port,
+        username: upstream.username || '',
+        password: upstream.password || ''
+      };
+      const wow = kind === 'singbox-wow-exit';
+      if (wow && accounts.length < 2) return json({ error: 'WARP-on-WARP needs two WARP accounts. Generate accounts again.' }, 409);
+      const config = wow
+        ? buildWarpWowSingbox(accounts, settings.endpoints, settings, exit)
+        : buildWarpSingbox(account, settings.endpoints, settings, exit);
+      return new Response(JSON.stringify(config, null, 2), {
+        headers: {
+          ...BASE_HEADERS,
+          'content-type': 'application/json; charset=utf-8',
+          'content-disposition': `attachment; filename="cvs-warp-${wow ? 'wow-' : ''}exit-singbox.json"`
+        }
+      });
+    }
+
+    return json({ error: 'Unknown WARP profile type.' }, 404);
   }
 
   if (sub === 'backup' && method === 'GET') {
