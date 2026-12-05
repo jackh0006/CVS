@@ -2,7 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -32,6 +33,14 @@ if (args[0] === 'kv' && args[1] === 'namespace' && args[2] === 'list') {
 if (args[0] === 'kv' && args[1] === 'key') { process.exit(0); }
 if (args[0] === 'secret') { process.exit(0); }
 if (args[0] === 'deploy') {
+  if (process.env.CVS_FAKE_FAIL_FIRST_DEPLOY) {
+    const marker = require('path').join(process.env.CVS_STATE_DIR || '.', '.fake-deploy-attempted');
+    if (!fs.existsSync(marker)) {
+      fs.writeFileSync(marker, '1');
+      process.stderr.write('You need a workers.dev subdomain in order to proceed. [code: 10063]\\n');
+      process.exit(1);
+    }
+  }
   const index = args.indexOf('--config');
   let name = 'worker';
   try {
@@ -47,7 +56,7 @@ if (args[0] === 'deploy') {
 process.exit(0);
 `;
 
-function installOnce(dir, fake) {
+function installOnce(dir, fake, extraEnv = {}) {
   return spawnSync(process.execPath, ['scripts/install.mjs', '--quick'], {
     cwd: ROOT,
     encoding: 'utf8',
@@ -59,9 +68,101 @@ function installOnce(dir, fake) {
       CVS_HEALTH_ATTEMPTS: '1',
       CVS_HEALTH_DELAY_MS: '0',
       CVS_NO_BROWSER: '1',
-      NO_COLOR: '1'
+      NO_COLOR: '1',
+      ...extraEnv
     }
   });
+}
+
+/** Like installOnce, but asynchronous so an in-process fake API can answer. */
+function installOnceAsync(dir, fake, extraEnv = {}) {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, ['scripts/install.mjs', '--quick'], {
+      cwd: ROOT,
+      env: {
+        ...process.env,
+        CVS_STATE_DIR: dir,
+        CVS_WRANGLER: fake,
+        CVS_HEALTH_ATTEMPTS: '1',
+        CVS_HEALTH_DELAY_MS: '0',
+        CVS_NO_BROWSER: '1',
+        NO_COLOR: '1',
+        ...extraEnv
+      },
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk) => { stdout += chunk; });
+    child.stderr.on('data', (chunk) => { stderr += chunk; });
+    const timer = setTimeout(() => child.kill('SIGKILL'), 120000);
+    child.on('close', (status, signal) => {
+      clearTimeout(timer);
+      resolve({ status, signal, stdout, stderr });
+    });
+  });
+}
+
+async function withGeneratedBackup(fn) {
+  const backups = new Map();
+  for (const file of GENERATED) {
+    if (existsSync(join(ROOT, file))) backups.set(file, readFileSync(join(ROOT, file)));
+  }
+  try {
+    return await fn();
+  } finally {
+    for (const file of GENERATED) {
+      if (backups.has(file)) writeFileSync(join(ROOT, file), backups.get(file));
+      else if (existsSync(join(ROOT, file))) rmSync(join(ROOT, file), { force: true });
+    }
+  }
+}
+
+/** Minimal stand-in for api.cloudflare.com, just enough for the installer. */
+async function startFakeApi() {
+  const state = { subdomain: '', puts: [], gets: 0 };
+  const server = createServer((request, response) => {
+    const url = new URL(request.url, 'http://127.0.0.1');
+    const json = (status, body) => {
+      response.writeHead(status, { 'content-type': 'application/json' });
+      response.end(JSON.stringify(body));
+    };
+    if (request.method === 'GET' && /\/workers\/subdomain$/.test(url.pathname)) {
+      state.gets += 1;
+      if (!state.subdomain) {
+        return json(404, { success: false, errors: [{ code: 10007, message: 'subdomain not found' }], result: null });
+      }
+      return json(200, { success: true, errors: [], result: { subdomain: state.subdomain } });
+    }
+    if (request.method === 'GET' && /\/workers\/subdomains\/[a-z0-9-]+$/.test(url.pathname)) {
+      return json(200, { success: true, errors: [], result: {} });
+    }
+    if (request.method === 'PUT' && /\/workers\/subdomain$/.test(url.pathname)) {
+      let raw = '';
+      request.on('data', (chunk) => { raw += chunk; });
+      request.on('end', () => {
+        const parsed = JSON.parse(raw || '{}');
+        if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(parsed.subdomain || '')) {
+          return json(400, { success: false, errors: [{ code: 10000, message: 'invalid subdomain' }], result: null });
+        }
+        state.puts.push(parsed.subdomain);
+        state.subdomain = parsed.subdomain;
+        json(200, { success: true, errors: [], result: { subdomain: state.subdomain } });
+      });
+      return;
+    }
+    if (request.method === 'GET' && /\/workers\/scripts$/.test(url.pathname)) {
+      return json(200, { success: true, errors: [], result: [] });
+    }
+    return json(200, { success: true, errors: [], result: [] });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return {
+    server,
+    state,
+    base: `http://127.0.0.1:${server.address().port}`,
+    close: () => new Promise((resolve) => server.close(resolve))
+  };
 }
 
 test('install --quick finishes when the new hostname does not answer, and a rerun updates it', () => {
@@ -102,6 +203,60 @@ test('install --quick finishes when the new hostname does not answer, and a reru
       if (backups.has(file)) writeFileSync(join(ROOT, file), backups.get(file));
       else if (existsSync(join(ROOT, file))) rmSync(join(ROOT, file), { force: true });
     }
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a fresh account gets a workers.dev subdomain before the first deploy (10063)', async () => {
+  const dir = join(tmpdir(), `cvs-flow-${process.pid}-${Date.now()}-sub`);
+  mkdirSync(dir, { recursive: true });
+  const fake = join(dir, 'wrangler');
+  writeFileSync(fake, FAKE_WRANGLER);
+  chmodSync(fake, 0o755);
+  const api = await startFakeApi();
+  try {
+    await withGeneratedBackup(async () => {
+      const run = await installOnceAsync(dir, fake, { CVS_API_BASE: api.base });
+      const output = `${run.stdout}\n${run.stderr}`;
+      assert.equal(run.status, 0, output.slice(-2500));
+      assert.match(output, /Registered workers\.dev subdomain cvs-[0-9a-f]+\.workers\.dev/);
+      assert.equal(api.state.puts.length, 1, 'the subdomain must be registered exactly once');
+      assert.match(api.state.puts[0], /^cvs-[0-9a-f]{8}$/, 'name derives from the account id');
+      const saved = JSON.parse(readFileSync(join(dir, '.cvs-install.json'), 'utf8'));
+      assert.equal(saved.workersSubdomain, api.state.puts[0], 'the registered subdomain is recorded');
+      assert.match(output, /Done — mode: install/);
+    });
+  } finally {
+    await api.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a deploy that still answers 10063 is retried after registering the subdomain', async () => {
+  const dir = join(tmpdir(), `cvs-flow-${process.pid}-${Date.now()}-retry`);
+  mkdirSync(dir, { recursive: true });
+  const fake = join(dir, 'wrangler');
+  writeFileSync(fake, FAKE_WRANGLER);
+  chmodSync(fake, 0o755);
+  const api = await startFakeApi();
+  try {
+    await withGeneratedBackup(async () => {
+      // The preflight registers the subdomain, then the very first deploy still
+      // answers 10063 (the race the dashboard normally triggers). The installer
+      // must recover instead of aborting at step 4/7.
+      const run = await installOnceAsync(dir, fake, {
+        CVS_API_BASE: api.base,
+        CVS_FAKE_FAIL_FIRST_DEPLOY: '1'
+      });
+      const output = `${run.stdout}\n${run.stderr}`;
+      assert.equal(run.status, 0, output.slice(-2500));
+      assert.match(output, /retrying sessions worker/i);
+      assert.equal(api.state.puts.length, 1, 'no duplicate registration');
+      assert.match(output, /sessions Worker deployed/);
+      assert.match(output, /Done — mode: install/);
+    });
+  } finally {
+    await api.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

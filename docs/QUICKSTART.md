@@ -7,6 +7,12 @@
 - One of: a browser login (`npx wrangler@4.70.0 login`) or an API token with
   **Workers Scripts:Edit**, **Workers KV Storage:Edit**, **Account Settings:Read**.
 
+A brand-new account has no `workers.dev` subdomain yet: Cloudflare creates it
+the first time the Workers page is opened. The installer registers one for you
+through the API before the first deploy (this needs the browser login above, or
+an API token with Workers Scripts:Edit). If it cannot, it stops with the exact
+dashboard link to open and you can simply re-run it.
+
 ## 2. Install
 
 ```bash

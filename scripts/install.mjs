@@ -503,12 +503,22 @@ async function ensureKv(desiredId) {
 }
 
 async function deploy(configPath, label) {
-  const result = await runWithTokenRetry(['deploy', '--config', configPath]);
+  let result = await runWithTokenRetry(['deploy', '--config', configPath]);
+  if (result.status !== 0 && needsWorkersSubdomain(result)) {
+    // The account had no workers.dev subdomain when this deploy ran (a race
+    // with the preflight, or a preflight that could not reach the API).
+    const registered = await ensureWorkersDevSubdomain();
+    if (registered.subdomain) {
+      say(`  ${C.dim}workers.dev subdomain ${registered.subdomain} is ready; retrying ${label.toLowerCase()}…${C.reset}`);
+      result = await runWithTokenRetry(['deploy', '--config', configPath]);
+    }
+  }
   const output = `${result.stdout}\n${result.stderr}`.trim();
   if (result.status !== 0) {
     fail(`${label} deployment failed. Wrangler said:`);
     say(output || '(no output)');
-    if (needsAccount(result)) accountHelp();
+    if (needsWorkersSubdomain(result)) workersSubdomainHelp();
+    else if (needsAccount(result)) accountHelp();
     else if (needsToken(result)) tokenHelp();
     return { ok: false, url: '' };
   }
@@ -543,6 +553,8 @@ async function setSecret(configPath, name, value) {
 
 let apiToken = process.env.CLOUDFLARE_API_TOKEN || '';
 let accountId = process.env.CLOUDFLARE_ACCOUNT_ID || '';
+// Overridable so the installer can be tested against a local fake API.
+const API_BASE = (process.env.CVS_API_BASE || 'https://api.cloudflare.com/client/v4').replace(/\/$/, '');
 
 function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -566,21 +578,109 @@ async function captureAuth() {
   if (accountId) process.env.CLOUDFLARE_ACCOUNT_ID = accountId;
 }
 
-async function cfApi(path, method = 'GET') {
-  if (!apiToken || !accountId) return null;
+async function cfApiDetailed(path, { method = 'GET', body = null } = {}) {
+  if (!apiToken || !accountId) return { ok: false, status: 0, data: null };
   try {
     // A restricted network or a proxy must not abort the install: listing
     // Workers is an optional convenience, not a requirement.
-    const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}${path}`, {
+    const response = await fetch(`${API_BASE}/accounts/${accountId}${path}`, {
       method,
-      headers: { Authorization: `Bearer ${apiToken}` },
+      headers: {
+        Authorization: `Bearer ${apiToken}`,
+        ...(body ? { 'content-type': 'application/json' } : {})
+      },
+      body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(8000)
     });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok || data.success === false) return null;
-    return data;
+    const data = await response.json().catch(() => null);
+    return { ok: response.ok && data?.success !== false, status: response.status, data };
   } catch {
-    return null;
+    return { ok: false, status: 0, data: null };
+  }
+}
+
+async function cfApi(path, method = 'GET') {
+  const result = await cfApiDetailed(path, { method });
+  return result.ok ? result.data : null;
+}
+
+/*
+ * workers.dev subdomain
+ *
+ * A brand-new Cloudflare account has no workers.dev subdomain: Cloudflare
+ * creates it the first time the Workers page is opened. Until then every
+ * `wrangler deploy` of a Worker with `workers_dev = true` is rejected with
+ *
+ *   You need a workers.dev subdomain in order to proceed. [code: 10063]
+ *
+ * which used to abort the install at step 4/7 (the sessions Worker). Register
+ * it through the API before the first deploy instead. The API contract, taken
+ * from Wrangler itself:
+ *   GET  /accounts/:id/workers/subdomain             -> 10007 when missing
+ *   GET  /accounts/:id/workers/subdomains/:candidate -> 10031 when taken
+ *   PUT  /accounts/:id/workers/subdomain {subdomain} -> creates it
+ */
+const SUBDOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+let workersSubdomain = '';
+
+function needsWorkersSubdomain(result) {
+  return /10063|workers\.dev subdomain/i.test(`${result?.stdout || ''}\n${result?.stderr || ''}`);
+}
+
+async function getWorkersSubdomain() {
+  const result = await cfApiDetailed('/workers/subdomain');
+  const value = result.ok ? (result.data?.result?.subdomain || '') : '';
+  return SUBDOMAIN_RE.test(value) ? value : '';
+}
+
+function subdomainCandidate(attempt) {
+  if (attempt === 0) {
+    const seed = (accountId || '').slice(0, 8);
+    if (seed) return `cvs-${seed}`;
+  }
+  return `cvs-${randHex(6)}`;
+}
+
+async function subdomainIsFree(name) {
+  const result = await cfApiDetailed(`/workers/subdomains/${encodeURIComponent(name)}`);
+  // 10031 means "already taken"; anything else (including success) means the
+  // name can be attempted, and the PUT is authoritative.
+  return result.data?.errors?.[0]?.code !== 10031;
+}
+
+async function ensureWorkersDevSubdomain() {
+  if (workersSubdomain) return { subdomain: workersSubdomain, created: false };
+  if (!apiToken || !accountId) return { subdomain: '', created: false };
+  const existing = await getWorkersSubdomain();
+  if (existing) {
+    workersSubdomain = existing;
+    return { subdomain: existing, created: false };
+  }
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const candidate = subdomainCandidate(attempt);
+    if (!SUBDOMAIN_RE.test(candidate)) continue;
+    if (!(await subdomainIsFree(candidate))) continue;
+    const created = await cfApiDetailed('/workers/subdomain', { method: 'PUT', body: { subdomain: candidate } });
+    if (created.ok) {
+      const value = created.data?.result?.subdomain || candidate;
+      if (SUBDOMAIN_RE.test(value)) {
+        workersSubdomain = value;
+        return { subdomain: value, created: true };
+      }
+    }
+  }
+  return { subdomain: '', created: false };
+}
+
+function workersSubdomainHelp() {
+  say('');
+  say(`${C.bold}This Cloudflare account has no workers.dev subdomain yet.${C.reset}`);
+  say('  Cloudflare creates it the first time you open the Workers page:');
+  say(`    https://dash.cloudflare.com/${accountId || '<account>'}/workers`);
+  say('  then re-run:  bash install.sh --quick');
+  if (!apiToken) {
+    say('  Or provide CLOUDFLARE_API_TOKEN (Workers Scripts:Edit) and the installer will');
+    say('  register one automatically.');
   }
 }
 
@@ -1004,6 +1104,7 @@ async function reportLeftovers(edgeRecord, panelList) {
  * the configured "clean IPs" are Cloudflare addresses at all.
  */
 async function runDoctor(reg) {
+  await captureAuth();
   const edgeHost = reg.edge?.host || '';
   const panel = (reg.panels || [])[0];
   const dnsBase = reg.dns?.url ? reg.dns.url.replace(/\/api\/resolve$/, '') : '';
@@ -1052,9 +1153,15 @@ async function runDoctor(reg) {
     say(`  ${row.label.padEnd(6)} ${String(row.host || '—').padEnd(46)} ${String(row.dns).padEnd(52)} ${state} ${row.result || ''}`);
   }
 
-  // Extra context: the KV, and the clean IPs the panel would hand to a client.
+  // Extra context: the KV, the workers.dev subdomain, and the clean IPs the
+  // panel would hand to a client.
   say('');
   say(`  KV     ${reg.kvId || '(none recorded)'}`);
+  if (apiToken && accountId) {
+    const subdomain = await getWorkersSubdomain();
+    if (subdomain) say(`  workers.dev ${subdomain}.workers.dev`);
+    else warn('This account has no workers.dev subdomain yet; the installer registers one on the next run.');
+  }
   if (reg.kvId) {
     const raw = await kvGet(reg.kvId, 'panel:state');
     if (raw) {
@@ -1159,6 +1266,15 @@ async function main() {
   if (!(await ensureLogin())) process.exit(1);
   await captureAuth();
   ok('Cloudflare authentication is ready');
+
+  // A fresh account has no workers.dev subdomain until the Workers dashboard is
+  // opened once; register it before the first deploy so step 4 cannot fail with
+  // Cloudflare error 10063.
+  const subdomain = await ensureWorkersDevSubdomain();
+  if (subdomain.subdomain) {
+    reg.workersSubdomain = subdomain.subdomain;
+    if (subdomain.created) ok(`Registered workers.dev subdomain ${subdomain.subdomain}.workers.dev`);
+  }
 
   step(3, 7, 'Inspecting existing installation…');
   const detected = await detectExisting(reg);
@@ -1387,7 +1503,7 @@ async function main() {
     panels,
     dns: { name: dnsName, url: privateDnsUrl ? new URL(privateDnsUrl).origin : '', path: '/api/resolve' },
     hub: { name: hubName },
-    workersSubdomain: detected.subdomain || deriveSubdomain(panels[0]?.url || ''),
+    workersSubdomain: workersSubdomain || detected.subdomain || deriveSubdomain(panels[0]?.url || ''),
     installedAt: new Date().toISOString()
   });
   ok(`Saved ${INSTALL_FILE}`);

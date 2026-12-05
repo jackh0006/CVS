@@ -2,6 +2,40 @@
 
 All notable changes are documented here.
 
+## 1.18.2 — 2026-12-05
+
+### Fixed: `install.sh --quick` aborted on a brand-new Cloudflare account
+
+A new account has no `workers.dev` subdomain until the Workers dashboard is
+opened once, so the first deploy was rejected with
+
+```
+You need a workers.dev subdomain in order to proceed. [code: 10063]
+```
+
+and the installer stopped at step 4/7, after it had already created the KV
+namespace. The installer now registers the subdomain through the API before the
+first deploy:
+
+* `GET /accounts/:id/workers/subdomain` — read the existing name (Cloudflare
+  answers `10007` when there is none).
+* `GET /accounts/:id/workers/subdomains/:name` — availability check (`10031`
+  when taken).
+* `PUT /accounts/:id/workers/subdomain` — create `cvs-<account-id prefix>`,
+  falling back to a random suffix when the name is taken.
+
+It is idempotent (an existing subdomain is never renamed), retries a deploy that
+still answers `10063` (a race, or a preflight that could not reach the API),
+records the name in `.cvs-install.json`, and `--doctor` prints it. When
+registration is impossible (no API token or OAuth session) the installer stops
+with the dashboard link instead of a raw Wrangler dump.
+
+### Tests
+
+Two installer flow tests run against a fake Cloudflare API (`CVS_API_BASE`): a
+fresh account gets its subdomain registered exactly once, and a deploy that
+still answers `10063` is retried after registration.
+
 ## 1.18.1 — 2026-12-03
 
 - WARP account generation now keeps the first account when the second
