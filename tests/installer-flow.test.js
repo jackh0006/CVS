@@ -139,7 +139,7 @@ async function withGeneratedBackup(fn) {
 
 /** Minimal stand-in for api.cloudflare.com, just enough for the installer. */
 async function startFakeApi() {
-  const state = { subdomain: '', puts: [], gets: 0, panelState: '' };
+  const state = { subdomain: '', puts: [], gets: 0, panelState: '', kvIds: new Set() };
   const server = createServer((request, response) => {
     const url = new URL(request.url, 'http://127.0.0.1');
     const json = (status, body) => {
@@ -172,6 +172,13 @@ async function startFakeApi() {
     }
     if (request.method === 'GET' && /\/workers\/scripts$/.test(url.pathname)) {
       return json(200, { success: true, errors: [], result: [] });
+    }
+    if (request.method === 'GET' && /\/storage\/kv\/namespaces\/[^/]+$/.test(url.pathname)) {
+      const id = url.pathname.split('/').pop();
+      if (!state.kvIds.has(id)) {
+        return json(404, { success: false, errors: [{ code: 10034, message: 'namespace not found' }], result: null });
+      }
+      return json(200, { success: true, errors: [], result: { id, title: 'CVS_KV' } });
     }
     if (request.method === 'GET' && /\/storage\/kv\/namespaces\/[^/]+\/values\//.test(url.pathname)) {
       if (!state.panelState) {
@@ -341,6 +348,70 @@ test('a network blip during a deploy is retried instead of orphaning the edge na
       assert.match(output, /Network error while deploying; retrying/i);
       assert.doesNotMatch(output, /creating a fresh edge instead/i);
       assert.match(output, /Done — mode: install/);
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a registry from another account is detected and replaced with a fresh install', async () => {
+  const dir = join(tmpdir(), `cvs-flow-${process.pid}-${Date.now()}-foreign`);
+  mkdirSync(dir, { recursive: true });
+  const fake = join(dir, 'wrangler');
+  writeFileSync(fake, FAKE_WRANGLER);
+  chmodSync(fake, 0o755);
+  // Legacy registry: no accountId, and its KV id belongs to the other account.
+  writeFileSync(join(dir, '.cvs-install.json'), JSON.stringify({
+    version: 2,
+    kvId: 'ffffffffffffffffffffffffffffffff',
+    edge: { name: 'old-edge', host: 'old-edge.old-account.workers.dev' },
+    panels: [{ name: 'old-panel', url: 'https://old-panel.old-account.workers.dev', path: '/work/abcdef' }],
+    hub: { name: 'old-hub' },
+    dns: { name: 'old-dns', url: 'https://old-dns.old-account.workers.dev', path: '/api/resolve' },
+    installedAt: '2026-12-01T00:00:00.000Z'
+  }, null, 2));
+  const api = await startFakeApi();
+  try {
+    await withGeneratedBackup(async () => {
+      const run = await installOnceAsync(dir, fake, { CVS_API_BASE: api.base });
+      const output = `${run.stdout}\n${run.stderr}`;
+      assert.equal(run.status, 0, output.slice(-2500));
+      assert.match(output, /installed on another Cloudflare account/i);
+      assert.match(output, /Previous registry kept as/);
+      assert.match(output, /Done — mode: install/);
+      assert.ok(existsSync(join(dir, '.cvs-install.json.previous-account')), 'old registry kept');
+      const saved = JSON.parse(readFileSync(join(dir, '.cvs-install.json'), 'utf8'));
+      assert.equal(saved.kvId, '0123456789abcdef0123456789abcdef', 'a KV from this account is used');
+      assert.notEqual(saved.edge?.name, 'old-edge', 'old names are not reused');
+    });
+  } finally {
+    await api.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a registry that records another account id is detected without a KV probe', async () => {
+  const dir = join(tmpdir(), `cvs-flow-${process.pid}-${Date.now()}-account`);
+  mkdirSync(dir, { recursive: true });
+  const fake = join(dir, 'wrangler');
+  writeFileSync(fake, FAKE_WRANGLER);
+  chmodSync(fake, 0o755);
+  writeFileSync(join(dir, '.cvs-install.json'), JSON.stringify({
+    version: 2,
+    accountId: 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee',
+    kvId: '0123456789abcdef0123456789abcdef',
+    edge: { name: 'other-edge', host: 'other-edge.other.workers.dev' },
+    panels: [{ name: 'other-panel', url: 'https://other-panel.other.workers.dev', path: '/work/abcdef' }],
+    installedAt: '2026-12-01T00:00:00.000Z'
+  }, null, 2));
+  try {
+    await withGeneratedBackup(async () => {
+      const run = await installOnceAsync(dir, fake);
+      const output = `${run.stdout}\n${run.stderr}`;
+      assert.equal(run.status, 0, output.slice(-2500));
+      assert.match(output, /installed on account eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/i);
+      const saved = JSON.parse(readFileSync(join(dir, '.cvs-install.json'), 'utf8'));
+      assert.equal(saved.accountId, '0123456789abcdef0123456789abcdef', 'the current account is recorded');
     });
   } finally {
     rmSync(dir, { recursive: true, force: true });

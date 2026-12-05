@@ -13,7 +13,7 @@
  */
 
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { promises as dnsPromises } from 'node:dns';
@@ -789,6 +789,7 @@ function migrateInstall(raw) {
   if (Array.isArray(raw.panels)) {
     return {
       version: 2,
+      accountId: raw.accountId || '',
       kvId: raw.kvId || '',
       edge: raw.edge && raw.edge.name ? raw.edge : null,
       panels: raw.panels.filter((p) => p && p.name),
@@ -810,6 +811,7 @@ function migrateInstall(raw) {
   }] : [];
   return {
     version: 2,
+    accountId: raw.accountId || '',
     kvId: raw.kvId || '',
     edge: raw.edgeName ? { name: raw.edgeName, host: raw.edgeHost || '' } : null,
     panels,
@@ -835,6 +837,7 @@ function saveInstall(reg) {
   const first = reg.panels?.[0] || {};
   const payload = {
     version: 2,
+    accountId: reg.accountId || accountId || '',
     kvId: reg.kvId,
     edge: reg.edge,
     panels: reg.panels,
@@ -1037,6 +1040,41 @@ async function syncState(kvId, newHost) {
   return okState && okConfig;
 }
 
+/**
+ * A checkout holds one registry. Workers and KV namespaces are account-scoped,
+ * so a registry from another account cannot be updated here. Detect it and
+ * start clean instead of deploying into a namespace that does not exist.
+ */
+async function registryOwnership(reg) {
+  if (!reg || !reg.kvId) return 'none';
+  if (reg.accountId) return reg.accountId === accountId ? 'same' : 'other';
+  // Registries written before 1.18.3 did not record the account. A KV id is
+  // account-scoped, so ask the current account instead of guessing.
+  const result = await cfApiDetailed(`/storage/kv/namespaces/${encodeURIComponent(reg.kvId)}`);
+  if (result.status === 404) return 'other';
+  if (result.ok) return 'same';
+  return 'unknown';
+}
+
+/** Keep the old registry, then install a fresh copy on the current account. */
+async function adoptRegistryForAccount(reg, args) {
+  if (await registryOwnership(reg) !== 'other') return reg;
+  const where = reg.accountId ? `account ${reg.accountId}` : 'another Cloudflare account';
+  warn(`This checkout is installed on ${where}, but this session is ${accountId}.`);
+  say('  Worker names and the KV namespace belong to one account, so they cannot be reused here.');
+  if (!args.flags.has('quick') && !args.flags.has('yes')) {
+    const answer = await promptLine('Install a fresh copy on this account now? [Y/n]: ');
+    if (/^n/i.test(answer)) { say('  Nothing changed.'); process.exit(0); }
+  }
+  const backup = `${INSTALL_FILE}.${reg.accountId || 'previous-account'}`;
+  try {
+    renameSync(INSTALL_FILE, backup);
+    ok(`Previous registry kept as ${backup}`);
+  } catch {}
+  say(`  ${C.dim}Installing a fresh copy on ${accountId}.${C.reset}`);
+  return migrateInstall({});
+}
+
 async function detectExisting(reg) {
   const workers = await listWorkers().catch(() => []);
   const panelNames = [...new Set([
@@ -1196,6 +1234,10 @@ async function reportLeftovers(edgeRecord, panelList) {
  */
 async function runDoctor(reg) {
   await captureAuth();
+  if (await registryOwnership(reg) === 'other') {
+    warn('This registry belongs to a different Cloudflare account.');
+    say('  Run  bash install.sh --quick  to install a fresh copy on the current account.');
+  }
   const edgeHost = reg.edge?.host || '';
   const panel = (reg.panels || [])[0];
   const dnsBase = reg.dns?.url ? reg.dns.url.replace(/\/api\/resolve$/, '') : '';
@@ -1313,7 +1355,7 @@ async function main() {
   say(`${C.bold}${C.blue}CVS${C.reset} ${C.dim}— private VLESS-over-Workers relay + hidden panel${C.reset}`);
   say('');
 
-  const reg = loadInstall();
+  let reg = loadInstall();
 
   if (dryRun) {
     say(`${C.bold}Plan${C.reset}`);
@@ -1366,6 +1408,8 @@ async function main() {
     reg.workersSubdomain = subdomain.subdomain;
     if (subdomain.created) ok(`Registered workers.dev subdomain ${subdomain.subdomain}.workers.dev`);
   }
+  // A registry from another account must not be updated here.
+  reg = await adoptRegistryForAccount(reg, args);
 
   step(3, 7, 'Inspecting existing installation…');
   const detected = await detectExisting(reg);

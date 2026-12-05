@@ -2,6 +2,29 @@
 
 All notable changes are documented here.
 
+## 1.18.3 — 2026-12-06
+
+### Fixed: reusing a checkout on a different Cloudflare account aborted the install
+
+Workers and KV namespaces are account-scoped, but the registry
+(`.cvs-install.json`) is per checkout. Running `bash install.sh --quick` from a
+checkout that had been installed on another account tried to reuse that
+account's KV id and Worker names, so the first deploy failed with `10063`
+(or a missing namespace) and nothing was installed.
+
+The installer now records the account id in the registry, and before step 3:
+
+* a registry that names the same account is updated as usual;
+* a registry from another account (or a legacy registry whose KV namespace does
+  not exist on this account) is reported, kept as
+  `.cvs-install.json.<account>` and replaced with a **fresh install** on the
+  current account — new KV, new Worker names, new `workers.dev` subdomain if
+  needed. Nothing on the other account is touched.
+* `--doctor` explains the same situation instead of showing the old Workers as
+  "unhealthy".
+
+Interactive runs ask first; `--quick`/`--yes` proceed automatically.
+
 ## 1.18.2 — 2026-12-05
 
 ### Fixed: `install.sh --quick` aborted on a brand-new Cloudflare account
