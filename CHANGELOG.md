@@ -30,11 +30,30 @@ records the name in `.cvs-install.json`, and `--doctor` prints it. When
 registration is impossible (no API token or OAuth session) the installer stops
 with the dashboard link instead of a raw Wrangler dump.
 
+### Also hardened while installing on a real fresh account
+
+* A brand-new edge now gets a seeded `panel:state` and `edge:config`, so it
+  answers with its cover page immediately instead of `404 Not found` until the
+  first publish from the panel. Seeding only happens when the KV API confirms
+  `panel:state` is absent (404); a failed read can never overwrite a real state.
+* A transient network error during `wrangler deploy` is retried before the
+  installer concludes the Worker is broken. Previously an update could abandon a
+  healthy edge name and create a second Worker, orphaning the first.
+* `whoami` is retried, and a network failure is no longer reported as
+  "Not logged in". A Cloudflare `9109` lockout gets its own explanation.
+* The OAuth access token is no longer exported as `CLOUDFLARE_API_TOKEN`.
+  Wrangler authenticates its own commands with that variable, and the OAuth
+  token is not accepted there ("Invalid access token" / "Max auth failures
+  reached"); it is now used only in-memory for direct REST calls. The account id
+  is resolved from the OAuth session before any token is read.
+
 ### Tests
 
-Two installer flow tests run against a fake Cloudflare API (`CVS_API_BASE`): a
-fresh account gets its subdomain registered exactly once, and a deploy that
-still answers `10063` is retried after registration.
+Six installer flow tests run against a fake Cloudflare API (`CVS_API_BASE`):
+the subdomain is registered exactly once on a fresh account, a deploy that
+still answers `10063` is retried, a network failure is retried without creating
+a second edge, a flaky `whoami` is not reported as logged out, and a fresh
+install seeds `panel:state` + `edge:config`.
 
 ## 1.18.1 — 2026-12-03
 

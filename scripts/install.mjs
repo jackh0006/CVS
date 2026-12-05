@@ -26,7 +26,7 @@ import {
   probeIsInconclusive,
   shouldRetryWithNewName
 } from '../packages/shared/src/health.js';
-import { addAudit, normalizeState } from '../packages/shared/src/schema.js';
+import { addAudit, defaultState, normalizeState } from '../packages/shared/src/schema.js';
 
 // Piping the installer into `head`/`less` should exit quietly, not throw EPIPE.
 for (const stream of [process.stdout, process.stderr]) {
@@ -442,9 +442,29 @@ async function runWithTokenRetry(args) {
 }
 
 async function ensureLogin() {
-  const who = runWrangler(['whoami']);
-  if (who.status === 0 && !/not logged in/i.test(who.stdout + who.stderr)) {
+  let who = runWrangler(['whoami']);
+  const firstText = `${who.stdout}\n${who.stderr}`;
+  // A transient API/network failure must not be reported as "not logged in":
+  // retry once before drawing a conclusion.
+  if (who.status !== 0 && !/not logged in/i.test(firstText)) {
+    await wait(1500);
+    who = runWrangler(['whoami']);
+  }
+  const whoText = `${who.stdout}\n${who.stderr}`;
+  if (who.status === 0 && !/not logged in/i.test(whoText)) {
     return true;
+  }
+  if (who.status !== 0 && /ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|ECONNREFUSED|fetch failed|network|timeout|502|503|504/i.test(whoText)) {
+    fail('Could not reach the Cloudflare API to verify the login (network error).');
+    say('  Check the connection or proxy, then re-run: bash install.sh --quick');
+    say(`  ${C.dim}Wrangler said: ${whoText.trim().split('\n').slice(-2).join(' ').slice(0, 200)}${C.reset}`);
+    return false;
+  }
+  if (/9109|Max auth failures/i.test(whoText)) {
+    fail('Cloudflare temporarily rejected repeated authentication attempts (code 9109).');
+    say('  Wait a minute, then re-run: bash install.sh --quick');
+    say('  If it persists: npx wrangler@4.70.0 login');
+    return false;
   }
   if (process.env.CLOUDFLARE_API_TOKEN) {
     fail('CLOUDFLARE_API_TOKEN is set but Wrangler could not authenticate. Check the token permissions.');
@@ -513,6 +533,13 @@ async function deploy(configPath, label) {
       result = await runWithTokenRetry(['deploy', '--config', configPath]);
     }
   }
+  if (result.status !== 0 && needsNetworkRetry(result)) {
+    // A connectivity blip must not make the installer abandon a healthy name
+    // (that used to create a second edge Worker and orphan the first).
+    say(`  ${C.dim}Network error while deploying; retrying ${label.toLowerCase()}…${C.reset}`);
+    await wait(3000);
+    result = await runWithTokenRetry(['deploy', '--config', configPath]);
+  }
   const output = `${result.stdout}\n${result.stderr}`.trim();
   if (result.status !== 0) {
     fail(`${label} deployment failed. Wrangler said:`);
@@ -561,20 +588,32 @@ function wait(ms) {
 }
 
 async function captureAuth() {
-  if (!apiToken) {
+  // Resolve the account from the OAuth session *before* exporting the OAuth
+  // token as CLOUDFLARE_API_TOKEN: Wrangler authenticates `whoami` differently
+  // when that variable is set, and the OAuth token is not an API token, so the
+  // account id would silently stay empty and the subdomain bootstrap would be
+  // skipped.
+  for (let attempt = 0; attempt < 2 && !accountId; attempt++) {
+    if (attempt) await wait(1200);
+    const who = runWrangler(['whoami']);
+    const match = /[0-9a-f]{32}/i.exec(who.stdout + who.stderr);
+    if (match) accountId = match[0];
+  }
+
+  for (let attempt = 0; attempt < 2 && !apiToken; attempt++) {
+    if (attempt) await wait(1200);
     const result = runWrangler(['auth', 'token']);
     if (result.status === 0) {
       const line = result.stdout.trim().split('\n').filter(Boolean).pop() || '';
       if (line) apiToken = line;
     }
   }
-  if (apiToken) process.env.CLOUDFLARE_API_TOKEN = apiToken;
 
-  if (!accountId) {
-    const who = runWrangler(['whoami']);
-    const match = /[0-9a-f]{32}/i.exec(who.stdout + who.stderr);
-    if (match) accountId = match[0];
-  }
+  // Never export the OAuth access token as CLOUDFLARE_API_TOKEN: Wrangler then
+  // authenticates its own commands with it and Cloudflare answers 9109
+  // ("Invalid access token" / "Max auth failures reached"). It is only used
+  // in-memory for direct REST calls; Wrangler keeps using the OAuth session.
+  // A token the user exported themselves is already in process.env.
   if (accountId) process.env.CLOUDFLARE_ACCOUNT_ID = accountId;
 }
 
@@ -596,6 +635,20 @@ async function cfApiDetailed(path, { method = 'GET', body = null } = {}) {
     return { ok: response.ok && data?.success !== false, status: response.status, data };
   } catch {
     return { ok: false, status: 0, data: null };
+  }
+}
+
+async function cfApiText(path) {
+  if (!apiToken || !accountId) return { ok: false, status: 0, text: '' };
+  try {
+    const response = await fetch(`${API_BASE}/accounts/${accountId}${path}`, {
+      headers: { Authorization: `Bearer ${apiToken}` },
+      signal: AbortSignal.timeout(8000)
+    });
+    const text = await response.text().catch(() => '');
+    return { ok: response.ok, status: response.status, text };
+  } catch {
+    return { ok: false, status: 0, text: '' };
   }
 }
 
@@ -622,6 +675,11 @@ async function cfApi(path, method = 'GET') {
  */
 const SUBDOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 let workersSubdomain = '';
+
+function needsNetworkRetry(result) {
+  return /fetch request failed|connectivity issue|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|ECONNREFUSED|socket hang up|network is unreachable/i
+    .test(`${result?.stdout || ''}\n${result?.stderr || ''}`);
+}
 
 function needsWorkersSubdomain(result) {
   return /10063|workers\.dev subdomain/i.test(`${result?.stdout || ''}\n${result?.stderr || ''}`);
@@ -912,9 +970,42 @@ async function createKv(title) {
   return match ? match[1] : '';
 }
 
+/**
+ * True only when the KV namespace provably has no panel:state (API 404).
+ * A failed read must never be mistaken for "empty", or an update could
+ * overwrite a real installation with defaults.
+ */
+async function panelStateMissing(kvId) {
+  if (!apiToken || !accountId) return false;
+  const result = await cfApiText(`/storage/kv/namespaces/${encodeURIComponent(kvId)}/values/panel%3Astate`);
+  return result.status === 404;
+}
+
+/** Publish a default state so a brand-new edge serves its cover page at once. */
+async function seedState(kvId, newHost) {
+  const env = { EDGE_HOST: newHost };
+  let state = normalizeState(defaultState(env), env);
+  state.settings.edgeHost = newHost;
+  if (privateDnsUrl) state.settings.privateDnsUrl = privateDnsUrl;
+  state.settings.defaultAlpn = ['http/1.1'];
+  addAudit(state, 'installer', 'install.seed', `Initial state for ${newHost}`);
+  const config = buildEdgeConfig(state);
+  config.rev = (state.rev || 1) + 1;
+  state.lastPublishedAt = config.publishedAt;
+  const okState = await kvPut(kvId, 'panel:state', JSON.stringify(state, null, 2));
+  const okConfig = await kvPut(kvId, 'edge:config', JSON.stringify(config, null, 2));
+  return okState && okConfig;
+}
+
 async function syncState(kvId, newHost) {
   const raw = await kvGet(kvId, 'panel:state');
-  if (!raw) return false;
+  if (!raw) {
+    // A fresh install has nothing to synchronise: seed a default state so the
+    // edge answers with its cover page instead of "Not found" until the first
+    // publish.
+    if (await panelStateMissing(kvId)) return seedState(kvId, newHost);
+    return false;
+  }
   let state;
   try { state = JSON.parse(raw); } catch { return false; }
   const oldHost = state.settings?.edgeHost || '';

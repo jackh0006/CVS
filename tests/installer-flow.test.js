@@ -21,6 +21,14 @@ const args = process.argv.slice(2);
 const out = (t) => process.stdout.write(t + '\\n');
 if (args.includes('--version')) { out('4.70.0'); process.exit(0); }
 if (args[0] === 'whoami') {
+  if (process.env.CVS_FAKE_FAIL_FIRST_WHOAMI) {
+    const marker = require('path').join(process.env.CVS_STATE_DIR || '.', '.fake-whoami-attempted');
+    if (!fs.existsSync(marker)) {
+      fs.writeFileSync(marker, '1');
+      process.stderr.write('fetch failed: network error\\n');
+      process.exit(1);
+    }
+  }
   out('You are logged in with an OAuth Token.');
   out('Account ID: 0123456789abcdef0123456789abcdef');
   process.exit(0);
@@ -30,9 +38,20 @@ if (args[0] === 'kv' && args[1] === 'namespace' && args[2] === 'list') {
   out(JSON.stringify([{ id: '0123456789abcdef0123456789abcdef', title: 'CVS_KV' }]));
   process.exit(0);
 }
-if (args[0] === 'kv' && args[1] === 'key') { process.exit(0); }
+if (args[0] === 'kv' && args[1] === 'key') {
+  try { fs.appendFileSync(require('path').join(process.env.CVS_STATE_DIR || '.', 'kv-calls.log'), args.join(' ') + '\\n'); } catch {}
+  process.exit(0);
+}
 if (args[0] === 'secret') { process.exit(0); }
 if (args[0] === 'deploy') {
+  if (process.env.CVS_FAKE_FAIL_FIRST_DEPLOY_NETWORK) {
+    const marker = require('path').join(process.env.CVS_STATE_DIR || '.', '.fake-deploy-network-attempted');
+    if (!fs.existsSync(marker)) {
+      fs.writeFileSync(marker, '1');
+      process.stderr.write('A fetch request failed, likely due to a connectivity issue.\\n');
+      process.exit(1);
+    }
+  }
   if (process.env.CVS_FAKE_FAIL_FIRST_DEPLOY) {
     const marker = require('path').join(process.env.CVS_STATE_DIR || '.', '.fake-deploy-attempted');
     if (!fs.existsSync(marker)) {
@@ -120,7 +139,7 @@ async function withGeneratedBackup(fn) {
 
 /** Minimal stand-in for api.cloudflare.com, just enough for the installer. */
 async function startFakeApi() {
-  const state = { subdomain: '', puts: [], gets: 0 };
+  const state = { subdomain: '', puts: [], gets: 0, panelState: '' };
   const server = createServer((request, response) => {
     const url = new URL(request.url, 'http://127.0.0.1');
     const json = (status, body) => {
@@ -153,6 +172,12 @@ async function startFakeApi() {
     }
     if (request.method === 'GET' && /\/workers\/scripts$/.test(url.pathname)) {
       return json(200, { success: true, errors: [], result: [] });
+    }
+    if (request.method === 'GET' && /\/storage\/kv\/namespaces\/[^/]+\/values\//.test(url.pathname)) {
+      if (!state.panelState) {
+        return json(404, { success: false, errors: [{ code: 10009, message: 'key not found' }], result: null });
+      }
+      return json(200, { success: true, errors: [], result: state.panelState });
     }
     return json(200, { success: true, errors: [], result: [] });
   });
@@ -257,6 +282,67 @@ test('a deploy that still answers 10063 is retried after registering the subdoma
     });
   } finally {
     await api.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a transient whoami failure is retried instead of reported as "not logged in"', async () => {
+  const dir = join(tmpdir(), `cvs-flow-${process.pid}-${Date.now()}-whoami`);
+  mkdirSync(dir, { recursive: true });
+  const fake = join(dir, 'wrangler');
+  writeFileSync(fake, FAKE_WRANGLER);
+  chmodSync(fake, 0o755);
+  try {
+    await withGeneratedBackup(async () => {
+      const run = await installOnceAsync(dir, fake, { CVS_FAKE_FAIL_FIRST_WHOAMI: '1' });
+      const output = `${run.stdout}\n${run.stderr}`;
+      assert.equal(run.status, 0, output.slice(-2000));
+      assert.doesNotMatch(output, /Not logged in to Cloudflare/);
+      assert.match(output, /Cloudflare authentication is ready/);
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a fresh install seeds a default config so the edge has something to serve', async () => {
+  const dir = join(tmpdir(), `cvs-flow-${process.pid}-${Date.now()}-seed`);
+  mkdirSync(dir, { recursive: true });
+  const fake = join(dir, 'wrangler');
+  writeFileSync(fake, FAKE_WRANGLER);
+  chmodSync(fake, 0o755);
+  const api = await startFakeApi();
+  try {
+    await withGeneratedBackup(async () => {
+      const run = await installOnceAsync(dir, fake, { CVS_API_BASE: api.base });
+      const output = `${run.stdout}\n${run.stderr}`;
+      assert.equal(run.status, 0, output.slice(-2000));
+      const calls = readFileSync(join(dir, 'kv-calls.log'), 'utf8');
+      assert.match(calls, /^kv key put panel:state /m, 'default panel state written');
+      assert.match(calls, /^kv key put edge:config /m, 'edge config written, so the cover page is served');
+    });
+  } finally {
+    await api.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a network blip during a deploy is retried instead of orphaning the edge name', async () => {
+  const dir = join(tmpdir(), `cvs-flow-${process.pid}-${Date.now()}-net`);
+  mkdirSync(dir, { recursive: true });
+  const fake = join(dir, 'wrangler');
+  writeFileSync(fake, FAKE_WRANGLER);
+  chmodSync(fake, 0o755);
+  try {
+    await withGeneratedBackup(async () => {
+      const run = await installOnceAsync(dir, fake, { CVS_FAKE_FAIL_FIRST_DEPLOY_NETWORK: '1' });
+      const output = `${run.stdout}\n${run.stderr}`;
+      assert.equal(run.status, 0, output.slice(-2000));
+      assert.match(output, /Network error while deploying; retrying/i);
+      assert.doesNotMatch(output, /creating a fresh edge instead/i);
+      assert.match(output, /Done — mode: install/);
+    });
+  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
