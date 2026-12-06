@@ -43,6 +43,12 @@ test('no secret is written to disk unless explicitly requested', () => {
   assert.match(installer, /--reset-password --save-secrets/);
 });
 
+test('resetting the password also clears the panel-side hash', () => {
+  const installer = text('../scripts/install.mjs');
+  assert.match(installer, /kvDelete\(kvId, 'panel:auth'\)/);
+  assert.match(installer, /changed from inside the panel/);
+});
+
 test('the dashboard loads the quota when it boots', () => {
   const app = text('../apps/panel/public/app.js');
   assert.match(app, /try \{ app\.quota = await api\('\/quota'\); \}/);

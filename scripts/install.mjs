@@ -13,6 +13,7 @@
  */
 
 import { spawn, spawnSync } from 'node:child_process';
+import { pbkdf2Sync } from 'node:crypto';
 import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -783,6 +784,32 @@ function kvGet(kvId, key) {
   return result.ok ? result.value : null;
 }
 
+function kvDelete(kvId, key) {
+  const result = runWrangler(['kv', 'key', 'delete', key, '--namespace-id', kvId, '--remote']);
+  return result.status === 0;
+}
+
+/**
+ * The panel stores a PBKDF2 hash in KV when the password is changed from the UI.
+ * Compare it with the saved password so the summary can say "unchanged" with
+ * confidence instead of warning about a stale file.
+ */
+function panelPasswordMatches(kvId, password) {
+  if (!password) return false;
+  const raw = kvGet(kvId, 'panel:auth');
+  if (!raw) return false;
+  try {
+    const auth = JSON.parse(raw);
+    if (!auth.salt || !auth.hash) return false;
+    const salt = Buffer.from(String(auth.salt).replace(/-/g, '+').replace(/_/g, '/'), 'base64');
+    const bits = pbkdf2Sync(String(password), salt, Number(auth.iterations) || 100000, 32, 'sha256');
+    const actual = bits.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    return actual === auth.hash;
+  } catch {
+    return false;
+  }
+}
+
 async function kvPut(kvId, key, value) {
   const path = `/tmp/cvs-kv-${process.pid}-${Date.now()}.json`;
   writePrivateFile(path, value);
@@ -972,6 +999,9 @@ async function deployPanel(name, path, edgeHost, kvId, options = {}) {
   if (options.setSecrets) {
     if ((await setSecret(PANEL_CONFIG, 'PANEL_PASSWORD', options.password)) !== 0) return { ok: false, name, path, url };
     if ((await setSecret(PANEL_CONFIG, 'SESSION_SECRET', randHex(32))) !== 0) return { ok: false, name, path, url };
+    // The panel stores a hash in KV when the password is changed from the UI;
+    // that hash wins over PANEL_PASSWORD, so a reset must clear it.
+    kvDelete(kvId, 'panel:auth');
   }
   if (url) {
     await wait(1500);
@@ -1705,7 +1735,15 @@ async function main() {
     const savedPassword = existsSync(saved)
       ? (/-?Password:\s*(\S+)/.exec(readFileSync(saved, 'utf8')) || [])[1] || ''
       : '';
-    if (savedPassword) {
+    const changedInPanel = kvGetDetail(kvId, 'panel:auth').ok;
+    if (savedPassword && panelPasswordMatches(kvId, savedPassword)) {
+      say(`  unchanged — saved in ${saved}`);
+      say(`  ${C.dim}cat ${saved}  (mode 0600)${C.reset}`);
+    } else if (changedInPanel) {
+      say(`  changed from inside the panel — cvs-secrets.txt may be out of date.`);
+      say(`  ${C.dim}Reset it with:${C.reset}`);
+      say(`    bash install.sh --mode update --yes --reset-password --save-secrets`);
+    } else if (savedPassword) {
       say(`  unchanged — saved in ${saved}`);
       say(`  ${C.dim}cat ${saved}  (mode 0600)${C.reset}`);
     } else {

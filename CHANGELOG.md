@@ -2,6 +2,26 @@
 
 All notable changes are documented here.
 
+## 1.18.9 — 2026-12-06
+
+### Fixed: a password changed in the panel could not be reset by the installer
+
+Changing the password from the panel stores a hash in KV (`panel:auth`) that
+takes precedence over the `PANEL_PASSWORD` secret. `--reset-password` only
+updated the secret, so it had no effect, and the summary kept pointing at
+`cvs-secrets.txt` even though that value was stale.
+
+A reset now deletes `panel:auth` as well. The summary also verifies the saved
+password against that hash (PBKDF2), so it says “unchanged — saved in …” only
+when it is actually still valid, and otherwise:
+
+```
+Password
+  changed from inside the panel — cvs-secrets.txt may be out of date.
+  Reset it with:
+    bash install.sh --mode update --yes --reset-password --save-secrets
+```
+
 ## 1.18.8 — 2026-12-06
 
 ### Fixed: the quota card stayed on “Checking Cloudflare…”
