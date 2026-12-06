@@ -15,6 +15,19 @@ The adoption now runs first, drops the remembered subdomain, and the subdomain
 is resolved against the current account. A deploy that still answers `10063`
 forces a real re-check instead of trusting a cached value.
 
+### Fixed: the first install now seeds its config even without the REST API
+
+Seeding `panel:state` + `edge:config` relied on a REST probe, so a busy or
+rate-limited API left a brand-new edge answering `404 Not found`. The installer
+now also treats Wrangler's own `404: Not Found` for the key as proof that the
+namespace is empty, and seeds in that case.
+
+### Docs: the quick start is repeat-safe
+
+`git clone` is allowed to fail when `CVS/` already exists and the checkout is
+updated with `git -C CVS pull --ff-only`, so pasting the block a second time can
+never run an old installer.
+
 ## 1.18.4 — 2026-12-06
 
 ### Fixed: a failed subdomain lookup could try to re-create (rename) it

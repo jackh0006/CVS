@@ -40,6 +40,10 @@ if (args[0] === 'kv' && args[1] === 'namespace' && args[2] === 'list') {
 }
 if (args[0] === 'kv' && args[1] === 'key') {
   try { fs.appendFileSync(require('path').join(process.env.CVS_STATE_DIR || '.', 'kv-calls.log'), args.join(' ') + '\\n'); } catch {}
+  if (args[2] === 'get' && process.env.CVS_FAKE_KV_MISSING) {
+    process.stderr.write('404: Not Found\\n');
+    process.exit(1);
+  }
   process.exit(0);
 }
 if (args[0] === 'secret') { process.exit(0); }
@@ -470,6 +474,26 @@ test('a foreign registry never donates its subdomain to the new account', async 
     });
   } finally {
     await api.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a fresh install seeds its config even when the REST API is unavailable', async () => {
+  const dir = join(tmpdir(), `cvs-flow-${process.pid}-${Date.now()}-seed-offline`);
+  mkdirSync(dir, { recursive: true });
+  const fake = join(dir, 'wrangler');
+  writeFileSync(fake, FAKE_WRANGLER);
+  chmodSync(fake, 0o755);
+  try {
+    await withGeneratedBackup(async () => {
+      // No CVS_API_BASE and Wrangler answers "404: Not Found" for the key.
+      const run = await installOnceAsync(dir, fake, { CVS_FAKE_KV_MISSING: '1' });
+      const output = `${run.stdout}\n${run.stderr}`;
+      assert.equal(run.status, 0, output.slice(-2000));
+      const calls = readFileSync(join(dir, 'kv-calls.log'), 'utf8');
+      assert.match(calls, /^kv key put edge:config /m, 'seeded without the REST API');
+    });
+  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });

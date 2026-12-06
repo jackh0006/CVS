@@ -765,10 +765,20 @@ async function deleteWorker(name) {
   return Boolean(data);
 }
 
-async function kvGet(kvId, key) {
+/**
+ * Read a KV key, keeping "the key is absent" (a 404 from Wrangler) separate from
+ * "the read failed". Seeding a fresh install may only happen in the first case.
+ */
+function kvGetDetail(kvId, key) {
   const result = runWrangler(['kv', 'key', 'get', key, '--namespace-id', kvId, '--remote', '--text']);
-  if (result.status !== 0) return null;
-  return result.stdout.trim();
+  const text = `${result.stdout}\n${result.stderr}`;
+  if (result.status === 0) return { ok: true, missing: false, value: result.stdout.trim() };
+  return { ok: false, missing: /404|not found|10009/i.test(text), value: '' };
+}
+
+function kvGet(kvId, key) {
+  const result = kvGetDetail(kvId, key);
+  return result.ok ? result.value : null;
 }
 
 async function kvPut(kvId, key, value) {
@@ -1013,12 +1023,14 @@ async function seedState(kvId, newHost) {
 }
 
 async function syncState(kvId, newHost) {
-  const raw = await kvGet(kvId, 'panel:state');
+  const read = kvGetDetail(kvId, 'panel:state');
+  const raw = read.ok ? read.value : '';
   if (!raw) {
     // A fresh install has nothing to synchronise: seed a default state so the
     // edge answers with its cover page instead of "Not found" until the first
-    // publish.
-    if (await panelStateMissing(kvId)) return seedState(kvId, newHost);
+    // publish. Wrangler's own 404 is enough; the REST probe is a second opinion
+    // for the case where the read failed for another reason.
+    if (read.missing || await panelStateMissing(kvId)) return seedState(kvId, newHost);
     return false;
   }
   let state;
