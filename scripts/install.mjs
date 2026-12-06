@@ -1481,7 +1481,11 @@ async function main() {
     try { saveInstall({ ...reg, ...partial }); } catch {}
   };
   persist({ kvId });
+  // Prefer the registry: a generated file can be left over from an install on
+  // another account (or another KV) and would deploy a duplicate Worker.
   const previousName = (service) => {
+    const recorded = service === 'sessions' ? reg.hub?.name : service === 'dns' ? reg.dns?.name : '';
+    if (recorded) return recorded;
     const file = join(ROOT, 'apps', service, 'wrangler.generated.toml');
     if (!sameInstallation || !existsSync(file)) return '';
     return /^name = "([a-z0-9-]+)"$/m.exec(readFileSync(file, 'utf8'))?.[1] || '';
