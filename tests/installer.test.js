@@ -43,6 +43,14 @@ test('no secret is written to disk unless explicitly requested', () => {
   assert.match(installer, /--reset-password --save-secrets/);
 });
 
+test('panel assets are cache-busted with the package version', () => {
+  const version = JSON.parse(text('../package.json')).version;
+  const html = text('../apps/panel/public/index.html');
+  const asset = /(?:src|href)="\.\/(?:app|styles)\.(?:js|css)\?v=([0-9.]+)"/.exec(html);
+  assert.ok(asset, 'app.js/styles.css carry a ?v= cache-buster');
+  assert.equal(asset[1], version, 'update the ?v= value with the release');
+});
+
 test('the panel receives the account id for the quota card', () => {
   const template = text('../apps/panel/wrangler.toml.example');
   assert.match(template, /CF_ACCOUNT_ID = "__CF_ACCOUNT_ID__"/);

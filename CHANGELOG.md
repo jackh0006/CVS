@@ -2,6 +2,15 @@
 
 All notable changes are documented here.
 
+## 1.18.7 — 2026-12-06
+
+### Fixed: panel assets were not cache-busted between releases
+
+`index.html` pinned `app.js?v=1.18.1`, so a browser that had opened the panel
+before kept using that cached bundle and would not see new dashboard cards
+(including the quota card) after an update. The `?v=` value now follows the
+release, and a test fails if it does not match `package.json`.
+
 ## 1.18.6 — 2026-12-06
 
 ### Added: live Cloudflare request quota in the panel
