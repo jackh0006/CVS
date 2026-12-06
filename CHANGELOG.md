@@ -2,6 +2,20 @@
 
 All notable changes are documented here.
 
+## 1.18.4 — 2026-12-06
+
+### Fixed: a failed subdomain lookup could try to re-create (rename) it
+
+`ensureWorkersDevSubdomain()` treated any failed `GET /workers/subdomain` as
+"this account has none" and moved on to `PUT`. A `PUT` replaces the account's
+subdomain, so a transient API failure (network, `9109`) could rename it and
+break every existing Worker URL. It now creates one only when Cloudflare
+positively answers that none exists (`10007`/404), and it trusts the value
+already recorded in the registry without calling the API at all.
+
+`--doctor` shows the recorded subdomain instead of warning "none" when the API
+probe fails.
+
 ## 1.18.3 — 2026-12-06
 
 ### Fixed: reusing a checkout on a different Cloudflare account aborted the install

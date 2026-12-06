@@ -706,14 +706,25 @@ async function subdomainIsFree(name) {
   return result.data?.errors?.[0]?.code !== 10031;
 }
 
-async function ensureWorkersDevSubdomain() {
+async function ensureWorkersDevSubdomain(known = '') {
+  if (known && SUBDOMAIN_RE.test(known)) {
+    workersSubdomain = known;
+    return { subdomain: known, created: false };
+  }
   if (workersSubdomain) return { subdomain: workersSubdomain, created: false };
   if (!apiToken || !accountId) return { subdomain: '', created: false };
-  const existing = await getWorkersSubdomain();
-  if (existing) {
+  const detail = await cfApiDetailed('/workers/subdomain');
+  const existing = detail.ok ? (detail.data?.result?.subdomain || '') : '';
+  if (SUBDOMAIN_RE.test(existing)) {
     workersSubdomain = existing;
     return { subdomain: existing, created: false };
   }
+  // Only create when Cloudflare positively says the account has none. A failed
+  // read (network, 9109) must never trigger a PUT: PUT replaces the account's
+  // subdomain, which would rename it and break every existing Worker URL.
+  const missing = detail.status === 404
+    || (detail.data?.errors || []).some((error) => error && error.code === 10007);
+  if (!missing) return { subdomain: '', created: false };
   for (let attempt = 0; attempt < 4; attempt++) {
     const candidate = subdomainCandidate(attempt);
     if (!SUBDOMAIN_RE.test(candidate)) continue;
@@ -1290,10 +1301,15 @@ async function runDoctor(reg) {
   // panel would hand to a client.
   say('');
   say(`  KV     ${reg.kvId || '(none recorded)'}`);
-  if (apiToken && accountId) {
-    const subdomain = await getWorkersSubdomain();
-    if (subdomain) say(`  workers.dev ${subdomain}.workers.dev`);
-    else warn('This account has no workers.dev subdomain yet; the installer registers one on the next run.');
+  if (reg.workersSubdomain) {
+    say(`  workers.dev ${reg.workersSubdomain}.workers.dev`);
+  } else if (apiToken && accountId) {
+    const detail = await cfApiDetailed('/workers/subdomain');
+    const value = detail.ok ? (detail.data?.result?.subdomain || '') : '';
+    if (value) say(`  workers.dev ${value}.workers.dev`);
+    else if (detail.status === 404 || (detail.data?.errors || []).some((error) => error && error.code === 10007)) {
+      warn('This account has no workers.dev subdomain yet; the installer registers one on the next run.');
+    }
   }
   if (reg.kvId) {
     const raw = await kvGet(reg.kvId, 'panel:state');
@@ -1403,7 +1419,7 @@ async function main() {
   // A fresh account has no workers.dev subdomain until the Workers dashboard is
   // opened once; register it before the first deploy so step 4 cannot fail with
   // Cloudflare error 10063.
-  const subdomain = await ensureWorkersDevSubdomain();
+  const subdomain = await ensureWorkersDevSubdomain(reg.workersSubdomain);
   if (subdomain.subdomain) {
     reg.workersSubdomain = subdomain.subdomain;
     if (subdomain.created) ok(`Registered workers.dev subdomain ${subdomain.subdomain}.workers.dev`);

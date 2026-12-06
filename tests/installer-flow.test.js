@@ -139,7 +139,7 @@ async function withGeneratedBackup(fn) {
 
 /** Minimal stand-in for api.cloudflare.com, just enough for the installer. */
 async function startFakeApi() {
-  const state = { subdomain: '', puts: [], gets: 0, panelState: '', kvIds: new Set() };
+  const state = { subdomain: '', puts: [], gets: 0, panelState: '', kvIds: new Set(), failSubdomainGet: false };
   const server = createServer((request, response) => {
     const url = new URL(request.url, 'http://127.0.0.1');
     const json = (status, body) => {
@@ -148,6 +148,9 @@ async function startFakeApi() {
     };
     if (request.method === 'GET' && /\/workers\/subdomain$/.test(url.pathname)) {
       state.gets += 1;
+      if (state.failSubdomainGet) {
+        return json(500, { success: false, errors: [{ code: 10000, message: 'internal error' }], result: null });
+      }
       if (!state.subdomain) {
         return json(404, { success: false, errors: [{ code: 10007, message: 'subdomain not found' }], result: null });
       }
@@ -414,6 +417,28 @@ test('a registry that records another account id is detected without a KV probe'
       assert.equal(saved.accountId, '0123456789abcdef0123456789abcdef', 'the current account is recorded');
     });
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a failed subdomain lookup never tries to create or rename one', async () => {
+  const dir = join(tmpdir(), `cvs-flow-${process.pid}-${Date.now()}-subfail`);
+  mkdirSync(dir, { recursive: true });
+  const fake = join(dir, 'wrangler');
+  writeFileSync(fake, FAKE_WRANGLER);
+  chmodSync(fake, 0o755);
+  const api = await startFakeApi();
+  api.state.failSubdomainGet = true;
+  try {
+    await withGeneratedBackup(async () => {
+      const run = await installOnceAsync(dir, fake, { CVS_API_BASE: api.base });
+      const output = `${run.stdout}\n${run.stderr}`;
+      assert.equal(run.status, 0, output.slice(-2500));
+      assert.equal(api.state.puts.length, 0, 'PUT would rename the account subdomain');
+      assert.match(output, /Done — mode: install/);
+    });
+  } finally {
+    await api.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });
