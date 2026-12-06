@@ -2,7 +2,7 @@
 import { escapeHtml as esc } from './escape.js';
 import { df, nf, t } from './i18n.js';
 
-const VERSION = '1.18.7';
+const VERSION = '1.18.8';
 const BASE = location.pathname.replace(/\/index\.html$/, '').replace(/\/+$/, '');
 const root = document.getElementById('app');
 const app = {
@@ -2935,6 +2935,7 @@ async function boot() {
     app.dirty = false;
     app.view = 'dashboard';
     try { app.usage = await api('/usage'); } catch { app.usage = null; }
+    try { app.quota = await api('/quota'); } catch (error) { app.quota = { connected: false, available: false, error: error.message }; }
     render();
     if (app.usageTimer) clearInterval(app.usageTimer);
     app.usageTimer = setInterval(() => refreshUsage().catch(() => {}), 10000);

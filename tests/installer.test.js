@@ -43,6 +43,11 @@ test('no secret is written to disk unless explicitly requested', () => {
   assert.match(installer, /--reset-password --save-secrets/);
 });
 
+test('the dashboard loads the quota when it boots', () => {
+  const app = text('../apps/panel/public/app.js');
+  assert.match(app, /try \{ app\.quota = await api\('\/quota'\); \}/);
+});
+
 test('panel assets are cache-busted with the package version', () => {
   const version = JSON.parse(text('../package.json')).version;
   const html = text('../apps/panel/public/index.html');

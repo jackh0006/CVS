@@ -2,6 +2,15 @@
 
 All notable changes are documented here.
 
+## 1.18.8 — 2026-12-06
+
+### Fixed: the quota card stayed on “Checking Cloudflare…”
+
+`refreshQuota()` was only wired to the browser `online` event, so the dashboard
+never asked for the quota when it first loaded. `boot()` now loads it with the
+rest of the dashboard data, and the card renders the real numbers immediately
+(or “not connected” with the Connect button).
+
 ## 1.18.7 — 2026-12-06
 
 ### Fixed: panel assets were not cache-busted between releases
