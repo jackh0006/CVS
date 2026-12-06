@@ -11,6 +11,10 @@ before kept using that cached bundle and would not see new dashboard cards
 (including the quota card) after an update. The `?v=` value now follows the
 release, and a test fails if it does not match `package.json`.
 
+A transient Cloudflare `Authentication error (10000)` / `Max auth failures
+(9109)` during a deploy is now retried like a network error instead of aborting
+the install.
+
 ## 1.18.6 — 2026-12-06
 
 ### Added: live Cloudflare request quota in the panel

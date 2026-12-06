@@ -536,7 +536,7 @@ async function deploy(configPath, label) {
   if (result.status !== 0 && needsNetworkRetry(result)) {
     // A connectivity blip must not make the installer abandon a healthy name
     // (that used to create a second edge Worker and orphan the first).
-    say(`  ${C.dim}Network error while deploying; retrying ${label.toLowerCase()}…${C.reset}`);
+    say(`  ${C.dim}Transient error while deploying; retrying ${label.toLowerCase()}…${C.reset}`);
     await wait(3000);
     result = await runWithTokenRetry(['deploy', '--config', configPath]);
   }
@@ -677,7 +677,9 @@ const SUBDOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 let workersSubdomain = '';
 
 function needsNetworkRetry(result) {
-  return /fetch request failed|connectivity issue|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|ECONNREFUSED|socket hang up|network is unreachable/i
+  // Also covers Cloudflare's transient auth throttling (10000 / 9109): a single
+  // failed call right after login is not a reason to abandon a Worker.
+  return /fetch request failed|connectivity issue|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|ECONNREFUSED|socket hang up|network is unreachable|Authentication error|Max auth failures|\b(?:10000|9109)\b/i
     .test(`${result?.stdout || ''}\n${result?.stderr || ''}`);
 }
 

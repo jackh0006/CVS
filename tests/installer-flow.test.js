@@ -352,7 +352,7 @@ test('a network blip during a deploy is retried instead of orphaning the edge na
       const run = await installOnceAsync(dir, fake, { CVS_FAKE_FAIL_FIRST_DEPLOY_NETWORK: '1' });
       const output = `${run.stdout}\n${run.stderr}`;
       assert.equal(run.status, 0, output.slice(-2000));
-      assert.match(output, /Network error while deploying; retrying/i);
+      assert.match(output, /Transient error while deploying; retrying/i);
       assert.doesNotMatch(output, /creating a fresh edge instead/i);
       assert.match(output, /Done — mode: install/);
     });
