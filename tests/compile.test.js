@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import {
   defaultNode,
   defaultState,
+  isNodeExpired,
+  normalizeNode,
   normalizeState,
   validateState
 } from '../packages/shared/src/schema.js';
@@ -16,7 +18,8 @@ import {
   buildVlessLink,
   buildXrayConfig,
   pathWithEarlyData,
-  subscriptionBody
+  subscriptionBody,
+  variantNodes
 } from '../packages/shared/src/compile.js';
 
 const ENV = { EDGE_HOST: 'edge-abc.user.workers.dev' };
@@ -330,4 +333,56 @@ test('a proxy can be the main exit, not only a fallback', () => {
   const invalid = validateState(state, ENV);
   assert.equal(invalid.ok, false);
   assert.ok(invalid.errors.some((error) => /main exit/.test(error.message)));
+});
+
+
+test('a server can carry a per-period request budget and a delete date', () => {
+  const state = normalizeState(defaultState({ EDGE_HOST: 'edge.example.workers.dev' }), { EDGE_HOST: 'edge.example.workers.dev' });
+  const node = normalizeNode({
+    ...state.nodes[0],
+    limits: { mode: 'month', requests: 250000 },
+    expiresAt: '2027-01-31'
+  });
+  assert.equal(node.limits.mode, 'month');
+  assert.equal(node.limits.requests, 250000);
+  assert.equal(node.expiresAt, '2027-01-31');
+  assert.equal(isNodeExpired(node), false);
+  assert.equal(isNodeExpired({ expiresAt: '2000-01-01' }), true);
+  assert.equal(normalizeNode({ ...state.nodes[0], expiresAt: 'soon' }).expiresAt, '');
+  // A mode without a value falls back to the free-plan reference.
+  assert.equal(normalizeNode({ ...state.nodes[0], limits: { mode: 'day' } }).limits.requests, 100000);
+});
+
+test('an expired server is not published or served by the edge', () => {
+  const env = { EDGE_HOST: 'edge.example.workers.dev' };
+  const state = normalizeState(defaultState(env), env);
+  state.nodes = [
+    normalizeNode({ ...defaultNode(state.settings, { name: 'Live' }), enabled: true, transport: { path: '/api/live', earlyData: 0 } }),
+    normalizeNode({
+      ...defaultNode(state.settings, { name: 'Old' }),
+      enabled: true,
+      transport: { path: '/api/old', earlyData: 0 },
+      expiresAt: '2000-01-01'
+    })
+  ];
+  const config = buildEdgeConfig(state);
+  assert.ok(config.routes['/api/live']);
+  assert.equal(config.routes['/api/old'], undefined, 'expired route is not deployed');
+  const variants = variantNodes(state);
+  assert.ok(variants.some((variant) => variant.name.startsWith('Live')));
+  assert.equal(variants.some((variant) => variant.name.startsWith('Old')), false, 'expired server is not published');
+});
+
+test('the edge config carries the per-server request limit', () => {
+  const env = { EDGE_HOST: 'edge.example.workers.dev' };
+  const state = normalizeState(defaultState(env), env);
+  state.nodes = [normalizeNode({
+    ...defaultNode(state.settings, { name: 'Budgeted' }),
+    enabled: true,
+    transport: { path: '/api/budgeted', earlyData: 0 },
+    limits: { mode: 'week', requests: 700000 }
+  })];
+  const route = buildEdgeConfig(state).routes['/api/budgeted'];
+  assert.equal(route.requestLimit, 700000);
+  assert.equal(route.limitMode, 'week');
 });

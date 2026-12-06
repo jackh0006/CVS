@@ -22,6 +22,24 @@ function limitValue(value) {
   return Number.isFinite(number) && number > 0 ? Math.min(Number.MAX_SAFE_INTEGER, Math.floor(number)) : 0;
 }
 
+function limitMode(value) {
+  return ['day', 'week', 'month'].includes(value) ? value : 'none';
+}
+
+/** Calendar bucket for the current period, in UTC. */
+function periodKey(mode, date = new Date()) {
+  if (mode === 'month') return date.toISOString().slice(0, 7);
+  if (mode === 'week') {
+    const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+    const day = d.getUTCDay() || 7;
+    d.setUTCDate(d.getUTCDate() + 4 - day);
+    const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+    const week = Math.ceil(((d - yearStart) / 86400000 + 1) / 7);
+    return `${d.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
+  }
+  return date.toISOString().slice(0, 10);
+}
+
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
@@ -129,7 +147,29 @@ export class SessionHub {
       kill: false
     };
     await this.state.storage.put(`session:${id}`, record);
-    return json({ ok: true, id });
+
+    // Per-server request budget. Cloudflare counts a WebSocket upgrade as one
+    // request, so counting sessions is the closest honest measure.
+    const mode = limitMode(meta.limitMode);
+    const limit = limitValue(meta.requestLimit);
+    const key = record.path || record.node || 'unknown';
+    const dayBucket = `d:${utcDay()}`;
+    const dayCountKey = `count:${dayBucket}:${key}`;
+    const day = (Number(await this.state.storage.get(dayCountKey)) || 0) + 1;
+    await this.state.storage.put(dayCountKey, day);
+    let period = day;
+    let bucket = dayBucket;
+    if (mode === 'week' || mode === 'month') {
+      bucket = `${mode[0]}:${periodKey(mode)}`;
+      const periodCountKey = `count:${bucket}:${key}`;
+      period = (Number(await this.state.storage.get(periodCountKey)) || 0) + 1;
+      await this.state.storage.put(periodCountKey, period);
+    }
+    const index = (await this.state.storage.get('counts:index')) || {};
+    index[key] = { node: record.node, mode, limit, day, period, bucket, updatedAt: now() };
+    await this.state.storage.put('counts:index', index);
+    const limited = limit > 0 && period > limit;
+    return json({ ok: true, id, requests: period, limit, mode, limited });
   }
 
   async touch(request) {
@@ -232,6 +272,11 @@ export class SessionHub {
     if (route === 'list') return this.list();
 
     if (route === 'usage') return this.usage();
+
+    if (route === 'counts') {
+      const index = (await this.state.storage.get('counts:index')) || {};
+      return json({ day: utcDay(), routes: index });
+    }
 
     if (route === 'status') {
       const id = url.searchParams.get('id') || '';

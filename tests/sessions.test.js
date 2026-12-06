@@ -161,3 +161,24 @@ test('a kill marker survives a concurrent touch that rewrites the record', async
   const listed = await (await hub.fetch(new Request('https://hub/list'))).json();
   assert.equal(listed.sessions.some((session) => session.id === 'r1'), false);
 });
+
+test('the hub counts connections per server and reports the budget', async () => {
+  const { hub } = makeHub({});
+  const call = async (id) => {
+    const response = await hub.fetch(new Request('https://hub/add', {
+      method: 'POST',
+      body: JSON.stringify({ id, node: 'Budgeted', path: '/api/budgeted', requestLimit: 2, limitMode: 'day' })
+    }));
+    return response.json();
+  };
+  const first = await call('11111111-1111-4111-8111-111111111111');
+  const second = await call('22222222-2222-4222-8222-222222222222');
+  const third = await call('33333333-3333-4333-8333-333333333333');
+  assert.equal(first.limited, false);
+  assert.equal(second.limited, false);
+  assert.equal(third.limited, true, 'the third connection exceeds the budget of 2');
+  assert.equal(third.requests, 3);
+  const counts = await (await hub.fetch(new Request('https://hub/counts'))).json();
+  assert.equal(counts.routes['/api/budgeted'].period, 3);
+  assert.equal(counts.routes['/api/budgeted'].limit, 2);
+});

@@ -69,15 +69,18 @@ async function trackSession(env, request, route, path, visible, limitBytes, serv
     return response.json();
   };
   try {
-    await requestHub('add', {
+    const added = await requestHub('add', {
       id,
       node: route.name || route.id || '',
       path,
       ip: request.headers.get('cf-connecting-ip') || '',
       country: request.headers.get('cf-ipcountry') || '',
       ua: request.headers.get('user-agent') || '',
-      visible
+      visible,
+      requestLimit: Number(route.requestLimit) || 0,
+      limitMode: route.limitMode || 'none'
     });
+    if (added && added.limited) return { ...noop, limited: true };
   } catch {
     return noop;
   }
@@ -183,6 +186,10 @@ async function handle(request, env) {
         const [client, server] = Object.values(pair);
         server.accept();
         const tracking = await trackSession(env, request, route, url.pathname, config.settings?.liveSessions !== false, config.settings?.dailyLimitBytes || 0, server);
+        if (tracking.limited) {
+          try { server.close(1008, 'request limit reached'); } catch {}
+          return new Response(null, { status: 101, webSocket: client });
+        }
         server.addEventListener('close', () => { tracking.stop().catch(() => {}); });
         // Service bindings count against the internal-subrequest allowance
         // (1,000/request on Free) instead of the 50/request external one.

@@ -2,13 +2,13 @@
 import { escapeHtml as esc } from './escape.js';
 import { df, nf, t } from './i18n.js';
 
-const VERSION = '1.18.9';
+const VERSION = '1.19.0';
 const BASE = location.pathname.replace(/\/index\.html$/, '').replace(/\/+$/, '');
 const root = document.getElementById('app');
 const app = {
   S: null, META: null, view: 'dashboard', edit: null, dirty: false,
   linkNodeId: null, linkArtifacts: null, linkWarnings: [],
-  sessions: [], sessionTimer: null, usage: null, usageTimer: null, quota: null,
+  sessions: [], sessionTimer: null, usage: null, usageTimer: null, quota: null, quotas: null,
   online: true, palette: false, menuOpen: false, warnings: [],
   vpn: null, vpnLoading: false, vpnError: '', vpnUserId: ''
 };
@@ -196,6 +196,8 @@ function blankNode() {
     forceUpstream: false,
     destPorts: [],
     allowCf: false,
+    limits: { mode: 'none', requests: 100000 },
+    expiresAt: '',
     notes: ''
   };
 }
@@ -528,6 +530,24 @@ function renderDashboard() {
     <section class="panel">
       <div class="panel-head"><h2>Cloudflare requests today</h2><span class="spacer"></span>${quotaBadge()}${app.quota?.connected ? `<button class="btn small" data-action="refresh-quota">${icon('refresh', 14)} Refresh</button>` : ''}</div>
       ${quotaBody()}
+      <details style="margin-top:12px">
+        <summary class="faint">How requests and 1 GB are counted</summary>
+        <div class="notice" style="margin-top:10px">
+          <b>Account-wide numbers need the token above.</b> Per-server limits do not: the edge counts one request each time a client connects (a WebSocket upgrade is one request for Cloudflare too), and refuses the next connection once the budget is spent. The account card can only be live with a Cloudflare analytics token, because Cloudflare does not expose that number to the Worker itself.
+        </div>
+        <p class="faint" style="margin:12px 0 6px">1 GB is not a fixed number of requests — Cloudflare bills requests, not bytes. Rough guide for typical browsing:</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Average page size</th><th>Requests per 1 GB</th><th>Typical use</th></tr></thead>
+          <tbody>
+            <tr><td>50 KB</td><td class="mono">≈ 20,000</td><td>Light pages, API calls</td></tr>
+            <tr><td>100 KB</td><td class="mono">≈ 10,000</td><td>Normal browsing</td></tr>
+            <tr><td>250 KB</td><td class="mono">≈ 4,000</td><td>Image-heavy pages</td></tr>
+            <tr><td>500 KB</td><td class="mono">≈ 2,000</td><td>Video thumbnails, apps</td></tr>
+            <tr><td>1 MB</td><td class="mono">≈ 1,000</td><td>Downloads, streaming segments</td></tr>
+          </tbody>
+        </table></div>
+        <p class="faint" style="margin:8px 0 0">Streaming and large downloads use many GB but few requests; chatty apps use many requests but little traffic. Watch the real counter here instead of estimating.</p>
+      </details>
     </section>
 
     <div class="panel">
@@ -576,6 +596,34 @@ function renderDashboard() {
     </div>`;
 }
 
+function nodeLimitMode(node) {
+  return node.limits?.mode || 'none';
+}
+
+function nodeQuotaLine(node) {
+  const mode = nodeLimitMode(node);
+  if (mode === 'none') return '';
+  const used = Number(app.quotas?.routes?.[node.transport.path]?.period) || 0;
+  const limit = Number(node.limits?.requests) || 0;
+  const label = mode === 'day' ? 'today' : mode === 'week' ? 'this week' : 'this month';
+  return `<div class="sub">${nf(used)} / ${nf(limit)} ${label}</div>`;
+}
+
+function nodeExpiryBadge(node) {
+  if (!node.expiresAt) return '';
+  const expired = Date.parse(`${node.expiresAt}T23:59:59Z`) < Date.now();
+  return expired ? badge('expired', 'warn') : `<span class="sub">until ${esc(node.expiresAt)}</span>`;
+}
+
+async function refreshQuotas() {
+  try {
+    app.quotas = await api('/quotas');
+  } catch {
+    app.quotas = null;
+  }
+  if (app.view === 'nodes' || app.view === 'dashboard') render();
+}
+
 function renderNodes() {
   const S = app.S;
   if (!S.nodes.length) {
@@ -583,7 +631,7 @@ function renderNodes() {
   }
   return `
     <div class="panel tight">
-      <div class="panel-head" style="padding:18px 20px 0"><h2>Servers</h2><span class="spacer"></span><button class="btn" data-action="quick-create">${icon('zap', 14)} Quick create</button><button class="btn primary" data-action="new-node">${icon('plus', 15)} New server</button></div>
+      <div class="panel-head" style="padding:18px 20px 0"><h2>Servers</h2><span class="spacer"></span><button class="btn" data-action="quick-create">${icon('zap', 14)} Quick create</button><button class="btn" data-action="refresh-quotas">${icon('refresh', 14)} Usage</button><button class="btn primary" data-action="new-node">${icon('plus', 15)} New server</button></div>
       <div class="table-wrap">
         <table>
           <thead><tr><th>Name</th><th>App connects to</th><th>Camouflage domain</th><th>Path</th><th>Status</th><th></th></tr></thead>
@@ -594,7 +642,7 @@ function renderNodes() {
                 <td class="mono">${esc(nodeAddress(node))}</td>
                 <td class="mono">${esc(node.security.sni || 'auto')}</td>
                 <td class="mono">${esc(node.transport.path)}</td>
-                <td>${node.enabled ? badge('On', 'ok') : badge('Off', 'off')}</td>
+                <td>${node.enabled ? badge('On', 'ok') : badge('Off', 'off')}${nodeExpiryBadge(node)}${nodeQuotaLine(node)}</td>
                 <td class="right"><div class="btn-row" style="justify-content:flex-end">
                   <button class="btn small primary" data-action="show-link" data-id="${esc(node.id)}">${icon('link', 14)} Link</button>
                   <button class="btn small" data-action="edit-node" data-id="${esc(node.id)}">${icon('edit', 14)} Edit</button>
@@ -722,6 +770,9 @@ function renderNodeEditor() {
             <label class="field"><span>uTLS fingerprint</span><select name="fingerprint">${['chrome', 'firefox', 'safari', 'edge', 'ios', 'android', 'random'].map((f) => option(f, f, n.security.fingerprint)).join('')}</select></label>
             <label class="field"><span>ECH server name (optional)</span><input type="text" name="echServerName" value="${esc(n.security.echServerName || '')}" class="mono" placeholder="same as camouflage domain"><span class="help">Outer SNI used when ECH is on. Xray, sing-box 1.13+ and Mihomo 1.19.20+.</span></label>
             <label class="field full"><span>ECH config (base64, optional)</span><textarea name="echConfig" class="code" placeholder="Fetch it under IPs & proxies → Domains.">${esc(n.security.echConfig)}</textarea><span class="help">Leave empty and use DoH in the client if the client supports ECH.</span></label>
+            <label class="field"><span>Request limit</span><select name="limitMode">${option('none', 'No limit', n.limits?.mode || 'none')}${option('day', 'Per day', n.limits?.mode)}${option('week', 'Per week', n.limits?.mode)}${option('month', 'Per month', n.limits?.mode)}</select><span class="help">Enforced by the edge when a client connects. Cloudflare counts each WebSocket upgrade as one request.</span></label>
+            <label class="field"><span>Requests per period</span><input type="number" name="limitRequests" min="1" max="100000000" value="${Number(n.limits?.requests) || 100000}"><span class="help">Defaults: 100,000/day · 700,000/week · 3,000,000/month. The free plan also caps the whole account at 100,000/day.</span></label>
+            <label class="field"><span>Delete server on</span><input type="date" name="expiresAt" value="${esc(n.expiresAt || '')}"><span class="help">After this date (UTC) the server disappears from links and the edge refuses it.</span></label>
             <label class="field"><span>Destination ports (empty = all)</span><input type="text" name="destPorts" value="${esc(n.destPorts.join(', '))}" class="mono" placeholder="443, 80, 8443"></label>
             <label class="check"><input type="checkbox" name="allowCf" ${n.allowCf ? 'checked' : ''}><span>Try direct even for Cloudflare IPs</span></label>
             <label class="field full"><span>Notes</span><textarea name="notes">${esc(n.notes)}</textarea></label>
@@ -2045,6 +2096,11 @@ function parseNodeForm(form) {
     nat64: String(fd.get('nat64') || '').trim(),
     destPorts: parseList(fd.get('destPorts')).map(Number).filter((p) => Number.isInteger(p)),
     allowCf: fd.get('allowCf') === 'on',
+    limits: {
+      mode: String(fd.get('limitMode') || 'none'),
+      requests: Number(fd.get('limitRequests')) || 0
+    },
+    expiresAt: String(fd.get('expiresAt') || '').trim(),
     notes: String(fd.get('notes') || ''),
     _newUpstream: newUpstream
   };
@@ -2641,6 +2697,10 @@ async function handleAction(action, el) {
     await refreshQuota();
     return;
   }
+  if (action === 'refresh-quotas') {
+    await refreshQuotas();
+    return;
+  }
   if (action === 'connect-quota') {
     const token = window.prompt('Paste a Cloudflare API token with "Account Analytics: Read". It is stored in this panel\'s KV and only used for this query.');
     if (!token) return;
@@ -2936,6 +2996,7 @@ async function boot() {
     app.view = 'dashboard';
     try { app.usage = await api('/usage'); } catch { app.usage = null; }
     try { app.quota = await api('/quota'); } catch (error) { app.quota = { connected: false, available: false, error: error.message }; }
+    try { app.quotas = await api('/quotas'); } catch { app.quotas = null; }
     render();
     if (app.usageTimer) clearInterval(app.usageTimer);
     app.usageTimer = setInterval(() => refreshUsage().catch(() => {}), 10000);

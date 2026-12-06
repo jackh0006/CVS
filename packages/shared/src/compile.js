@@ -8,7 +8,7 @@
  */
 
 import { isIpLiteral } from './cf-ranges.js';
-import { HTTP_PORTS, TLS_PORTS } from './schema.js';
+import { HTTP_PORTS, TLS_PORTS, isNodeExpired } from './schema.js';
 import { tunnelDnsServers } from './resolvers.js';
 import { smartFragmentVariants, xrayFragment } from './fragment.js';
 import {
@@ -568,7 +568,7 @@ export function variantNodes(state, limit = 256) {
     out.push({ ...variant, name });
   };
   for (const node of state.nodes || []) {
-    if (!node.enabled) continue;
+    if (!node.enabled || isNodeExpired(node)) continue;
     const base = resolveAddress(node, state);
     const fallbackSni = node.security.sni
       || (node.address.mode === 'domain' ? node.address.value : '')
@@ -742,7 +742,7 @@ export function isUserActive(user, at = Date.now()) {
 }
 
 export function nodesForUser(state, user) {
-  const enabled = state.nodes.filter((n) => n.enabled);
+  const enabled = state.nodes.filter((n) => n.enabled && !isNodeExpired(n));
   if (!user.nodeIds?.length) return enabled;
   const allowed = new Set(user.nodeIds);
   return enabled.filter((n) => allowed.has(n.id));
@@ -797,11 +797,13 @@ export function resolveUpstream(state, node) {
 export function buildEdgeConfig(state, at = Date.now()) {
   const routes = {};
   for (const node of state.nodes || []) {
-    if (!node.enabled) continue;
+    if (!node.enabled || isNodeExpired(node)) continue;
     routes[node.transport.path] = {
       id: node.id,
       name: node.name,
       protocol: node.protocol,
+      requestLimit: node.limits?.mode && node.limits.mode !== 'none' ? node.limits.requests : 0,
+      limitMode: node.limits?.mode || 'none',
       ...(node.protocol === 'trojan' ? { password: node.auth.password } : {}),
       uuids: [...node.auth.uuids],
       upstream: node.upstreamId === 'pool' ? null : resolveUpstream(state, node),

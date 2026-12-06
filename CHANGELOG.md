@@ -2,6 +2,41 @@
 
 All notable changes are documented here.
 
+## 1.19.0 — 2026-12-06
+
+### Added: per-server request budgets and a delete date
+
+Every server now has:
+
+* a **request budget** with a period — day, week or month — defaulting to the
+  free-plan reference (100,000 / 700,000 / 3,000,000) and editable per server;
+* an optional **delete date** (UTC). After it the server disappears from every
+  subscription and the edge stops serving its path.
+
+Budgets are counted by the edge when a client connects and stored per server in
+the session hub, so they need **no** Cloudflare token. The Servers table shows
+“N / limit today | this week | this month” and the delete date.
+
+**Note:** the account-wide “Cloudflare requests today” card can only be live
+with a Cloudflare analytics token (*Account Analytics: Read*). Per-server
+budgets work without it, because Cloudflare does not expose the account-wide
+count to the Worker itself.
+
+### How many requests is 1 GB?
+
+Cloudflare bills **requests**, not bytes, so this depends on page size:
+
+| Average page size | Requests per 1 GB |
+|---|---|
+| 50 KB | ≈ 20,000 |
+| 100 KB | ≈ 10,000 |
+| 250 KB | ≈ 4,000 |
+| 500 KB | ≈ 2,000 |
+| 1 MB | ≈ 1,000 |
+
+Streaming and large downloads use many GB but few requests; chatty apps use many
+requests but little traffic.
+
 ## 1.18.9 — 2026-12-06
 
 ### Fixed: a password changed in the panel could not be reset by the installer

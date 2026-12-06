@@ -226,6 +226,39 @@ export function defaultNode(settings, overrides = {}) {
   });
 }
 
+/**
+ * Per-server request budgets. Free-plan defaults: 100k/day, 700k/week,
+ * 3M/month (Cloudflare's free plan is 100k/day, so a week/month budget is
+ * really a smoothing choice; the account limit still applies).
+ */
+export const LIMIT_MODES = ['none', 'day', 'week', 'month'];
+export const DEFAULT_LIMITS = { none: 0, day: 100000, week: 700000, month: 3000000 };
+
+export function normalizeLimitMode(value) {
+  return LIMIT_MODES.includes(value) ? value : 'none';
+}
+
+export function normalizeLimitRequests(value, mode = 'none') {
+  const number = Number(value);
+  if (Number.isInteger(number) && number > 0 && number <= 100000000) return number;
+  return DEFAULT_LIMITS[normalizeLimitMode(mode)] || 0;
+}
+
+/** Accepts YYYY-MM-DD (UTC end of day) and returns '' for anything invalid. */
+export function normalizeExpiry(value) {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (!text) return '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return '';
+  const time = Date.parse(`${text}T23:59:59Z`);
+  return Number.isFinite(time) ? text : '';
+}
+
+export function isNodeExpired(node, now = Date.now()) {
+  const date = normalizeExpiry(node && node.expiresAt);
+  if (!date) return false;
+  return now > Date.parse(`${date}T23:59:59Z`);
+}
+
 export function normalizeNode(node) {
   const source = node && typeof node === 'object' ? node : {};
   const address = source.address && typeof source.address === 'object' ? source.address : {};
@@ -271,6 +304,11 @@ export function normalizeNode(node) {
         ? uniqueStrings(auth.uuids, 32)
         : []
     },
+    limits: {
+      mode: normalizeLimitMode(source.limits && source.limits.mode),
+      requests: normalizeLimitRequests(source.limits && source.limits.requests, source.limits && source.limits.mode)
+    },
+    expiresAt: normalizeExpiry(source.expiresAt),
     upstreamId: typeof source.upstreamId === 'string' ? source.upstreamId : '',
     forceUpstream: Boolean(source.forceUpstream),
     nat64: normalizeNat64(source.nat64),

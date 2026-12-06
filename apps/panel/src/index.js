@@ -610,6 +610,17 @@ async function handleApi(request, env, sub, url) {
     });
   }
 
+  if (sub === 'quotas' && method === 'GET') {
+    if (!env.SESSION_HUB) return json({ day: '', routes: {} });
+    try {
+      const response = await env.SESSION_HUB.fetch('https://hub/counts');
+      const data = await response.json();
+      return json({ day: data.day || '', routes: data.routes || {} });
+    } catch {
+      return json({ day: '', routes: {}, error: 'Session hub did not answer.' });
+    }
+  }
+
   if (sub === 'quota' && method === 'GET') {
     return json(await quotaReport(env));
   }
