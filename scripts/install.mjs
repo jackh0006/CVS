@@ -527,7 +527,7 @@ async function deploy(configPath, label) {
   if (result.status !== 0 && needsWorkersSubdomain(result)) {
     // The account had no workers.dev subdomain when this deploy ran (a race
     // with the preflight, or a preflight that could not reach the API).
-    const registered = await ensureWorkersDevSubdomain();
+    const registered = await ensureWorkersDevSubdomain('', { force: true });
     if (registered.subdomain) {
       say(`  ${C.dim}workers.dev subdomain ${registered.subdomain} is ready; retrying ${label.toLowerCase()}…${C.reset}`);
       result = await runWithTokenRetry(['deploy', '--config', configPath]);
@@ -706,7 +706,8 @@ async function subdomainIsFree(name) {
   return result.data?.errors?.[0]?.code !== 10031;
 }
 
-async function ensureWorkersDevSubdomain(known = '') {
+async function ensureWorkersDevSubdomain(known = '', { force = false } = {}) {
+  if (force) { workersSubdomain = ''; known = ''; }
   if (known && SUBDOMAIN_RE.test(known)) {
     workersSubdomain = known;
     return { subdomain: known, created: false };
@@ -1083,6 +1084,7 @@ async function adoptRegistryForAccount(reg, args) {
     ok(`Previous registry kept as ${backup}`);
   } catch {}
   say(`  ${C.dim}Installing a fresh copy on ${accountId}.${C.reset}`);
+  workersSubdomain = '';
   return migrateInstall({});
 }
 
@@ -1419,13 +1421,14 @@ async function main() {
   // A fresh account has no workers.dev subdomain until the Workers dashboard is
   // opened once; register it before the first deploy so step 4 cannot fail with
   // Cloudflare error 10063.
+  // A registry from another account must not be updated here, and its recorded
+  // subdomain belongs to that account: adopt first, then resolve the subdomain.
+  reg = await adoptRegistryForAccount(reg, args);
   const subdomain = await ensureWorkersDevSubdomain(reg.workersSubdomain);
   if (subdomain.subdomain) {
     reg.workersSubdomain = subdomain.subdomain;
     if (subdomain.created) ok(`Registered workers.dev subdomain ${subdomain.subdomain}.workers.dev`);
   }
-  // A registry from another account must not be updated here.
-  reg = await adoptRegistryForAccount(reg, args);
 
   step(3, 7, 'Inspecting existing installation…');
   const detected = await detectExisting(reg);

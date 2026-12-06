@@ -442,3 +442,34 @@ test('a failed subdomain lookup never tries to create or rename one', async () =
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a foreign registry never donates its subdomain to the new account', async () => {
+  const dir = join(tmpdir(), `cvs-flow-${process.pid}-${Date.now()}-subreuse`);
+  mkdirSync(dir, { recursive: true });
+  const fake = join(dir, 'wrangler');
+  writeFileSync(fake, FAKE_WRANGLER);
+  chmodSync(fake, 0o755);
+  writeFileSync(join(dir, '.cvs-install.json'), JSON.stringify({
+    version: 2,
+    accountId: 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee',
+    kvId: '0123456789abcdef0123456789abcdef',
+    edge: { name: 'other-edge', host: 'other-edge.cvs-other.workers.dev' },
+    panels: [{ name: 'other-panel', url: 'https://other-panel.cvs-other.workers.dev', path: '/work/abcdef' }],
+    workersSubdomain: 'cvs-other',
+    installedAt: '2026-12-01T00:00:00.000Z'
+  }, null, 2));
+  const api = await startFakeApi();   // this account has no subdomain yet
+  try {
+    await withGeneratedBackup(async () => {
+      const run = await installOnceAsync(dir, fake, { CVS_API_BASE: api.base });
+      const output = `${run.stdout}\n${run.stderr}`;
+      assert.equal(run.status, 0, output.slice(-2500));
+      assert.match(output, /Registered workers\.dev subdomain cvs-[0-9a-f]+\.workers\.dev/);
+      assert.notEqual(api.state.puts[0], 'cvs-other', "the other account's subdomain must not be reused");
+      assert.match(output, /Done — mode: install/);
+    });
+  } finally {
+    await api.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

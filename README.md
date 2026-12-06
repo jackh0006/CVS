@@ -61,7 +61,7 @@ screenshots in [`docs/screens/`](docs/screens/)).
 ## Quick start
 
 ```bash
-git clone --depth 1 https://github.com/jackh0006/CVS.git
+git clone --depth 1 https://github.com/jackh0006/CVS.git 2>/dev/null || git -C CVS pull --ff-only
 cd CVS
 npx wrangler@4.70.0 login
 bash install.sh --quick

@@ -2,6 +2,19 @@
 
 All notable changes are documented here.
 
+## 1.18.5 — 2026-12-06
+
+### Fixed: a foreign registry could hand its subdomain to the new account
+
+1.18.3 adopted a registry from another account, but ran the `workers.dev`
+subdomain step *before* the adoption. The new account then trusted the old
+account's subdomain, skipped registration, and every deploy failed with `10063`
+until the message told the user to open the dashboard.
+
+The adoption now runs first, drops the remembered subdomain, and the subdomain
+is resolved against the current account. A deploy that still answers `10063`
+forces a real re-check instead of trusting a cached value.
+
 ## 1.18.4 — 2026-12-06
 
 ### Fixed: a failed subdomain lookup could try to re-create (rename) it
