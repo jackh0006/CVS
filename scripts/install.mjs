@@ -936,7 +936,8 @@ function panelConfig(name, path, edgeHost, kvId) {
     __PANEL_NAME__: name,
     __KV_ID__: kvId,
     __PANEL_PATH__: path,
-    __EDGE_HOST__: edgeHost
+    __EDGE_HOST__: edgeHost,
+    __CF_ACCOUNT_ID__: accountId || ''
   });
 }
 
@@ -1697,7 +1698,19 @@ async function main() {
     say(`  ${password}`);
   } else {
     say('');
-    say(`${C.dim}Password unchanged. Existing panel secrets were kept.${C.reset}`);
+    say(`${C.bold}Password${C.reset}`);
+    const saved = join(ROOT, 'cvs-secrets.txt');
+    const savedPassword = existsSync(saved)
+      ? (/-?Password:\s*(\S+)/.exec(readFileSync(saved, 'utf8')) || [])[1] || ''
+      : '';
+    if (savedPassword) {
+      say(`  unchanged — saved in ${saved}`);
+      say(`  ${C.dim}cat ${saved}  (mode 0600)${C.reset}`);
+    } else {
+      say(`  unchanged — existing panel secrets were kept.`);
+      say(`  ${C.dim}If you do not have it, set a new one:${C.reset}`);
+      say(`    bash install.sh --mode update --yes --reset-password --save-secrets`);
+    }
   }
   say('');
   say(`${C.bold}Edge host${C.reset}`);

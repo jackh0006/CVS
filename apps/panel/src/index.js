@@ -439,6 +439,63 @@ function warpPublicMeta(state, settings, accounts) {
   };
 }
 
+/*
+ * Live Cloudflare usage for the free-plan request quota (100,000 requests/day,
+ * counted per account across every Worker). Reads Workers analytics through the
+ * GraphQL API, so it needs a token with "Account Analytics: Read" — stored in
+ * KV after the operator pastes it in the panel. Without it the card simply
+ * reports "not connected" instead of guessing.
+ */
+const CF_GRAPHQL = 'https://api.cloudflare.com/client/v4/graphql';
+const FREE_DAILY_REQUESTS = 100000;
+
+async function loadQuotaConfig(env) {
+  try { return await env.CVS_KV.get('panel:quota', 'json'); } catch { return null; }
+}
+
+async function queryQuota(token, account) {
+  if (!token || !account) return { ok: false, error: 'not-configured' };
+  const now = new Date();
+  const from = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())).toISOString();
+  const query = 'query($account:String!,$from:Time!,$to:Time!){viewer{accounts(filter:{accountTag:$account})'
+    + '{workersInvocationsAdaptive(limit:10000,filter:{datetime_geq:$from,datetime_leq:$to}){sum{requests}}}}}';
+  try {
+    const response = await fetch(CF_GRAPHQL, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ query, variables: { account, from, to: now.toISOString() } }),
+      signal: AbortSignal.timeout(8000)
+    });
+    const data = await response.json().catch(() => null);
+    const groups = data?.data?.viewer?.accounts?.[0]?.workersInvocationsAdaptive;
+    if (!response.ok || (data?.errors || []).length || !Array.isArray(groups)) {
+      return { ok: false, error: data?.errors?.[0]?.message || `Cloudflare answered ${response.status}` };
+    }
+    const used = groups.reduce((sum, group) => sum + (Number(group?.sum?.requests) || 0), 0);
+    return { ok: true, used, from, checkedAt: now.toISOString() };
+  } catch (error) {
+    return { ok: false, error: String(error?.message || error).slice(0, 120) };
+  }
+}
+
+async function quotaReport(env) {
+  const config = await loadQuotaConfig(env);
+  const account = env.CF_ACCOUNT_ID || config?.accountId || '';
+  const connected = Boolean(config?.token && account);
+  const base = { connected, available: false, limit: FREE_DAILY_REQUESTS, account };
+  if (!connected) return base;
+  const result = await queryQuota(config.token, account);
+  if (!result.ok) return { ...base, error: result.error };
+  return {
+    ...base,
+    available: true,
+    used: result.used,
+    remaining: Math.max(0, FREE_DAILY_REQUESTS - result.used),
+    from: result.from,
+    checkedAt: result.checkedAt
+  };
+}
+
 async function handleApi(request, env, sub, url) {
   const method = request.method.toUpperCase();
 
@@ -551,6 +608,28 @@ async function handleApi(request, env, sub, url) {
       state: result.state,
       meta: await meta(env, result.state)
     });
+  }
+
+  if (sub === 'quota' && method === 'GET') {
+    return json(await quotaReport(env));
+  }
+
+  if (sub === 'quota' && method === 'POST') {
+    const body = await readJson(request);
+    if (body.disconnect) {
+      await env.CVS_KV.delete('panel:quota');
+      return json({ ok: true, connected: false });
+    }
+    const token = String(body.token || '').trim();
+    if (!/^[A-Za-z0-9._~-]{20,}$/.test(token)) {
+      return json({ error: 'That does not look like a Cloudflare API token.' }, 400);
+    }
+    const account = env.CF_ACCOUNT_ID || '';
+    if (!account) return json({ error: 'This panel has no CF_ACCOUNT_ID; re-run the installer.' }, 400);
+    const probe = await queryQuota(token, account);
+    if (!probe.ok) return json({ error: probe.error }, 400);
+    await env.CVS_KV.put('panel:quota', JSON.stringify({ token, accountId: account, addedAt: nowIso() }));
+    return json(await quotaReport(env));
   }
 
   if (sub === 'usage' && method === 'GET') {

@@ -2,6 +2,23 @@
 
 All notable changes are documented here.
 
+## 1.18.6 — 2026-12-06
+
+### Added: live Cloudflare request quota in the panel
+
+The dashboard now shows the **account-wide** Workers request count for the
+current UTC day against the free-plan limit of 100,000, plus the requests left
+and a progress bar. The number comes from Cloudflare's analytics GraphQL API,
+so it is the real quota, not an estimate.
+
+Connect it once from the card: **My Profile → API Tokens → Create Token →
+Custom → Account · Account Analytics · Read**, then paste the token. It is kept
+in the panel's KV and used only for this query; `Disconnect` removes it. Without
+a token the card says “not connected” and never invents a number.
+
+The installer now passes `CF_ACCOUNT_ID` to the panel automatically, so only the
+token is needed.
+
 ## 1.18.5 — 2026-12-06
 
 ### Fixed: a foreign registry could hand its subdomain to the new account

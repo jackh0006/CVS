@@ -2,13 +2,13 @@
 import { escapeHtml as esc } from './escape.js';
 import { df, nf, t } from './i18n.js';
 
-const VERSION = '1.18.5';
+const VERSION = '1.18.6';
 const BASE = location.pathname.replace(/\/index\.html$/, '').replace(/\/+$/, '');
 const root = document.getElementById('app');
 const app = {
   S: null, META: null, view: 'dashboard', edit: null, dirty: false,
   linkNodeId: null, linkArtifacts: null, linkWarnings: [],
-  sessions: [], sessionTimer: null, usage: null, usageTimer: null,
+  sessions: [], sessionTimer: null, usage: null, usageTimer: null, quota: null,
   online: true, palette: false, menuOpen: false, warnings: [],
   vpn: null, vpnLoading: false, vpnError: '', vpnUserId: ''
 };
@@ -443,6 +443,35 @@ function page() {
   }
 }
 
+function quotaBadge() {
+  const q = app.quota;
+  if (!q) return badge('loading', 'off');
+  if (!q.connected) return badge('not connected', 'off');
+  if (!q.available) return badge('error', 'warn');
+  const left = Number(q.remaining) || 0;
+  return left > 0 ? badge(`${nf(left)} left`, left > 10000 ? 'ok' : 'warn') : badge('limit reached', 'warn');
+}
+
+function quotaBody() {
+  const q = app.quota;
+  if (!q) return '<div class="notice">Checking Cloudflare…</div>';
+  if (!q.connected) {
+    return `<div class="notice">Shows the account-wide free-plan limit (100,000 requests per day) from Cloudflare's analytics. Connect a read-only token to see it live.
+      <div class="btn-row" style="margin-top:10px"><button type="button" class="btn small primary" data-action="connect-quota">${icon('key', 14)} Connect token</button></div>
+      <div class="usage-meta" style="margin-top:8px"><span>Token: My Profile → API Tokens → Create Token → Custom → Account · Account Analytics · Read</span></div></div>`;
+  }
+  if (!q.available) {
+    return `<div class="notice warn">${esc(q.error || 'Cloudflare did not answer.')} <button type="button" class="btn small" data-action="refresh-quota">Retry</button></div>`;
+  }
+  const used = Number(q.used) || 0;
+  const limit = Number(q.limit) || 100000;
+  const remaining = Number(q.remaining) || 0;
+  const percent = Math.min(100, (used / limit) * 100);
+  return `<div class="usage-reading"><strong>${nf(used)}</strong><span>of ${nf(limit)} free daily requests · ${nf(remaining)} left</span></div>
+    <div class="usage-bar" aria-label="Cloudflare requests today"><i style="width:${percent}%"></i></div>
+    <div class="usage-meta"><span>Account-wide, all Workers</span><span>resets 00:00 UTC</span><span>${q.checkedAt ? `checked ${esc(fmt(q.checkedAt))}` : ''}</span></div>`;
+}
+
 function renderDashboard() {
   const S = app.S;
   const enabled = S.nodes.filter((n) => n.enabled).length;
@@ -494,6 +523,11 @@ function renderDashboard() {
       <div class="usage-bar" aria-label="Daily relay usage"><i style="width:${percent}%"></i></div>
       <div class="usage-meta"><span>↑ ${fmtBytes(usage?.up || 0)} upload</span><span>↓ ${fmtBytes(usage?.down || 0)} download</span><span>${usage?.updatedAt ? `updated ${esc(fmt(usage.updatedAt))}` : 'Waiting for relay traffic'}</span></div>
       <div class="notice" style="margin-top:12px">Counts encrypted bytes through CVS, refreshed during active traffic and when a connection closes. Set <b>Daily relay limit</b> in Setup to show and enforce a shared daily budget; 0 means unlimited.</div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head"><h2>Cloudflare requests today</h2><span class="spacer"></span>${quotaBadge()}${app.quota?.connected ? `<button class="btn small" data-action="refresh-quota">${icon('refresh', 14)} Refresh</button>` : ''}</div>
+      ${quotaBody()}
     </section>
 
     <div class="panel">
@@ -1408,6 +1442,15 @@ async function refreshSessions() {
 async function refreshUsage() {
   const data = await api('/usage');
   app.usage = data;
+  if (app.view === 'dashboard') render();
+}
+
+async function refreshQuota() {
+  try {
+    app.quota = await api('/quota');
+  } catch (error) {
+    app.quota = { connected: false, available: false, error: error.message };
+  }
   if (app.view === 'dashboard') render();
 }
 
@@ -2594,6 +2637,22 @@ async function handleAction(action, el) {
     await refreshUsage();
     return;
   }
+  if (action === 'refresh-quota') {
+    await refreshQuota();
+    return;
+  }
+  if (action === 'connect-quota') {
+    const token = window.prompt('Paste a Cloudflare API token with "Account Analytics: Read". It is stored in this panel\'s KV and only used for this query.');
+    if (!token) return;
+    try {
+      app.quota = await api('/quota', { method: 'POST', body: { token: token.trim() } });
+      toast('Connected to Cloudflare analytics', 'ok');
+    } catch (error) {
+      toast(error.message, 'err');
+    }
+    if (app.view === 'dashboard') render();
+    return;
+  }
   if (action === 'kill-session') {
     await api('/sessions', { method: 'POST', body: { id: el.dataset.id, action: 'kill' } });
     toast('Disconnect requested.', 'ok');
@@ -2865,6 +2924,7 @@ async function boot() {
     if (app.S) render();
     refreshSessions().catch(() => {});
     refreshUsage().catch(() => {});
+    refreshQuota().catch(() => {});
   });
   try {
     const session = await api('/session');

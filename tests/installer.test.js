@@ -37,8 +37,16 @@ test('no secret is written to disk unless explicitly requested', () => {
   assert.match(installer, /writePrivateFile\(secretPath/);
   assert.match(installer, /writePrivateFile\(INSTALL_FILE/);
   assert.match(installer, /function writePrivateFile[\s\S]*?mode: 0o600/);
-  // The password is only printed when it was just generated or explicitly reset.
-  assert.match(installer, /Password unchanged\. Existing panel secrets were kept\./);
+  // The password is only printed when it was just generated or explicitly reset;
+  // otherwise the summary points at the saved file or at --reset-password.
+  assert.match(installer, /unchanged — existing panel secrets were kept\./);
+  assert.match(installer, /--reset-password --save-secrets/);
+});
+
+test('the panel receives the account id for the quota card', () => {
+  const template = text('../apps/panel/wrangler.toml.example');
+  assert.match(template, /CF_ACCOUNT_ID = "__CF_ACCOUNT_ID__"/);
+  assert.match(text('../scripts/install.mjs'), /__CF_ACCOUNT_ID__: accountId/);
 });
 
 test('generated config and install files are gitignored', () => {
